@@ -12,6 +12,7 @@ O programa percebe sozinho quando sai uma versão nova, baixa e pergunta se voc�
 
 INSTALADOR
 O mesmo instalador instala o programa ou cria uma cópia portátil, para usar em um pendrive.
+Na primeira abertura, o programa baixa o SDK do TeamTalk do site oficial da BearWare.dk.
 
 USUÁRIOS
 Control Shift U mostra apelido, conta e status de todos. A tecla Aplicações abre as opções da pessoa.

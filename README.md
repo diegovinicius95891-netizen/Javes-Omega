@@ -4,7 +4,7 @@ Cliente para servidores TeamTalk, para Windows de 64 bits, feito para uso com le
 
 Baixe o instalador em [Releases](../../releases/latest). Ele instala o programa ou cria uma cópia portátil. O manual está em [app/LEIA-ME.txt](app/LEIA-ME.txt).
 
-O SDK e os sons do TeamTalk são da BearWare.dk e não estão neste repositório nem no instalador. Para distribuir um programa que usa o SDK é preciso uma licença: contact@bearware.dk.
+O SDK e os sons do TeamTalk são da BearWare.dk e não estão neste repositório nem no instalador. Na primeira abertura, o programa oferece para baixar a versão de teste do site oficial. Para distribuir um programa que usa o SDK é preciso uma licença: contact@bearware.dk.
 
 ## Código
 

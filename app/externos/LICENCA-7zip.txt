@@ -1,0 +1,2 @@
+7za.exe é o 7-Zip 21.07 de linha de comando, de Igor Pavlov: https://www.7-zip.org
+Licença GNU LGPL 2.1 ou mais nova. Código-fonte: https://www.7-zip.org/download.html

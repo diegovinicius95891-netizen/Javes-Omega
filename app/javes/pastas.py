@@ -27,10 +27,13 @@ def preparar():
     """Cria a pasta de dados. Na primeira vez, aproveita o que a versão antiga guardou."""
     if not os.path.isdir(DADOS):
         if os.path.isfile(os.path.join(ANTIGA, "config.json")) and not os.environ.get("JAVES_DADOS"):
-            shutil.copytree(ANTIGA, DADOS + ".tmp", dirs_exist_ok=True,
+            shutil.copytree(ANTIGA, DADOS + ".tmp", dirs_exist_ok=True, copy_function=shutil.copyfile,
                             ignore=shutil.ignore_patterns("cache", "erros.log"))
             os.replace(DADOS + ".tmp", DADOS)
     os.makedirs(DADOS, exist_ok=True)
+    for nome in os.listdir(DADOS):
+        if nome.startswith("baixando-"):       # sobra de um download interrompido
+            shutil.rmtree(os.path.join(DADOS, nome), ignore_errors=True)
 
 
 def sdk_serve(pasta):
@@ -61,7 +64,7 @@ def guardar_sdk(origem):
     destino = os.path.join(DADOS, "sdk")
     for parte in (DLL, MODULO):
         os.makedirs(os.path.dirname(os.path.join(destino, parte)), exist_ok=True)
-        shutil.copy2(os.path.join(origem, parte), os.path.join(destino, parte))
+        shutil.copyfile(os.path.join(origem, parte), os.path.join(destino, parte))
     return destino
 
 

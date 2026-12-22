@@ -3,6 +3,7 @@ import logging
 import os
 import struct
 import sys
+import threading
 import webbrowser
 
 if struct.calcsize("P") != 8:
@@ -11,36 +12,118 @@ if struct.calcsize("P") != 8:
 import wx
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from javes import NOME, pastas  # noqa: E402
+from javes import NOME, pastas, sdk  # noqa: E402
+from javes.fala import Fala  # noqa: E402
 
-PAGINA_SDK = "https://bearware.dk/?p=419"
+
+
+def _perguntar(texto, *botoes):
+    """Pergunta com três botões. Devolve 0, 1 ou 2; Esc vale o último."""
+    with wx.MessageDialog(None, texto, NOME, wx.YES_NO | wx.CANCEL | wx.ICON_INFORMATION) as d:
+        d.SetYesNoCancelLabels(*botoes)
+        return {wx.ID_YES: 0, wx.ID_NO: 1}.get(d.ShowModal(), 2)
+
+
+class _Baixando(wx.Dialog):
+    """Mostra o andamento em texto e fala de 20 em 20 por cento."""
+
+    def __init__(self):
+        super().__init__(None, title=NOME)
+        self.por, self.falado, self.erro, self.fim, self.cancelar = 0, 0, None, False, False
+        self.fala = Fala({})
+        s = wx.BoxSizer(wx.VERTICAL)
+        s.Add(wx.StaticText(self, label="&Andamento:"), 0, wx.ALL, 6)
+        self.texto = wx.TextCtrl(self, value="Baixando o SDK do TeamTalk: 0 por cento",
+                                 style=wx.TE_READONLY, size=(380, -1))
+        s.Add(self.texto, 0, wx.ALL | wx.EXPAND, 6)
+        s.Add(wx.Button(self, wx.ID_CANCEL, "&Cancelar"), 0, wx.ALL | wx.ALIGN_RIGHT, 6)
+        self.SetSizerAndFit(s)
+        self.CentreOnScreen()
+        self.relogio = wx.Timer(self)
+        self.Bind(wx.EVT_TIMER, self.passo, self.relogio)
+        self.Bind(wx.EVT_BUTTON, lambda e: self.parar(), id=wx.ID_CANCEL)
+        self.Bind(wx.EVT_CLOSE, lambda e: self.parar())
+        self.linha = threading.Thread(target=self.rodar, daemon=True)
+        self.linha.start()
+        self.relogio.Start(200)
+
+    def parar(self):
+        self.cancelar = True
+        self.texto.ChangeValue("Cancelando")
+
+    def andar(self, por):
+        self.por = por
+        if self.cancelar:
+            raise sdk.Cancelado()
+
+    def rodar(self):
+        try:
+            sdk.instalar(self.andar)
+        except sdk.Cancelado:
+            pass
+        except sdk.ErroSDK as e:
+            self.erro = str(e)
+        except Exception as e:
+            logging.exception("Falha ao baixar o SDK")
+            self.erro = "Erro inesperado: %s" % e
+        self.fim = True
+
+    def passo(self, _):
+        if self.fim:
+            self.relogio.Stop()
+            self.EndModal(wx.ID_OK)
+        elif not self.cancelar:
+            texto = "Baixando o SDK do TeamTalk: %d por cento" % self.por if self.por < 99 else \
+                "Preparando o SDK e os sons"
+            if texto != self.texto.Value:
+                self.texto.ChangeValue(texto)
+            if self.por >= self.falado + 20:
+                self.falado = self.por
+                self.fala.dizer("%d por cento" % self.por)
+
+
+def _baixar_sdk():
+    """Devolve o erro, ou None se deu certo ou se a pessoa cancelou."""
+    with _Baixando() as d:
+        d.ShowModal()
+        return d.erro
+
+
+def _escolher_sdk():
+    with wx.DirDialog(None, "Pasta do SDK do TeamTalk") as d:
+        if d.ShowModal() != wx.ID_OK:
+            return
+        with wx.BusyCursor():
+            achada = pastas.procurar_sdk(d.GetPath())
+            if achada:
+                pastas.guardar_sdk(achada)
+    if not achada:
+        wx.MessageBox("Não encontrei o SDK nesta pasta. Ela precisa ter as pastas TeamTalk_DLL e TeamTalkPy.",
+                      NOME, wx.OK | wx.ICON_WARNING)
 
 
 def pedir_sdk():
     """O SDK do TeamTalk é da BearWare.dk e não vem junto. Devolve False se a pessoa desistir."""
     while not pastas.achar_sdk():
-        with wx.MessageDialog(None, "Falta o SDK do TeamTalk, da BearWare.dk, que não vem com este programa. "
-                              "Se você já tem o SDK neste computador, escolha a pasta dele. "
-                              "Senão, abra a página oficial, baixe a edição para Windows de 64 bits "
-                              "e abra o arquivo baixado em uma pasta.",
-                              NOME, wx.YES_NO | wx.CANCEL | wx.ICON_INFORMATION) as d:
-            d.SetYesNoCancelLabels("&Escolher a pasta", "&Página oficial", "&Sair")
-            resposta = d.ShowModal()
-        if resposta == wx.ID_NO:
-            webbrowser.open(PAGINA_SDK)
-        elif resposta != wx.ID_YES:
+        resposta = _perguntar(
+            "Para funcionar, o programa precisa do SDK do TeamTalk, da empresa BearWare.dk. "
+            "Posso baixar agora do site oficial dela. É só nesta primeira vez.\n\n"
+            "É a versão de teste, e a BearWare informa que ela vale por 30 dias. "
+            "Ao baixar, você aceita a licença do SDK, que fica guardada junto com ele.",
+            "&Baixar agora", "&Já tenho, escolher a pasta", "&Sair")
+        if resposta == 2:
             return False
-        else:
-            with wx.DirDialog(None, "Pasta do SDK do TeamTalk") as d:
-                if d.ShowModal() != wx.ID_OK:
-                    continue
-                with wx.BusyCursor():
-                    achada = pastas.procurar_sdk(d.GetPath())
-                    if achada:
-                        pastas.guardar_sdk(achada)
-            if not achada:
-                wx.MessageBox("Não encontrei o SDK nesta pasta. Ela precisa ter as pastas TeamTalk_DLL e TeamTalkPy.",
-                              NOME, wx.OK | wx.ICON_WARNING)
+        if resposta == 1:
+            _escolher_sdk()
+            continue
+        erro = _baixar_sdk()
+        if erro:
+            resposta = _perguntar("Não consegui baixar o SDK. %s." % erro.rstrip("."),
+                                  "&Tentar de novo", "&Abrir a página oficial", "&Sair")
+            if resposta == 2:
+                return False
+            if resposta == 1:
+                webbrowser.open(sdk.PAGINA)
     return True
 
 

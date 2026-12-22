@@ -3,9 +3,9 @@ Cliente alternativo para servidores TeamTalk, em Python, para Windows de 64 bits
 
 INSTALAR
 Abra o instalador e escolha: instalar neste computador, ou portátil. A cópia portátil é uma pasta que guarda tudo dentro dela. As senhas salvas só abrem no computador em que foram digitadas.
-O SDK do TeamTalk, da BearWare.dk, não vem junto. Se ele não estiver no computador, o programa avisa na primeira abertura e pede a pasta dele.
+O SDK do TeamTalk, da BearWare.dk, não vem junto. Na primeira abertura, o programa oferece para baixar do site oficial. Precisa de internet, só nessa vez. Quem já tem o SDK pode escolher a pasta dele.
 Na primeira abertura, o SDK mostra um aviso em inglês dizendo que o período de teste vale por 30 dias. Aperte Enter.
-Os sons são os do TeamTalk. O programa usa os do TeamTalk instalado no computador.
+Os sons são os do TeamTalk. O programa usa os do TeamTalk instalado no computador, ou baixa do repositório oficial da BearWare.dk.
 
 ATUALIZAÇÕES
 O programa procura versões novas sozinho, baixa e pergunta se você quer reiniciar. Se preferir depois, a versão nova entra na próxima vez que você abrir. Em Ajuda, Procurar atualizações faz isso na hora. Para desligar, use Preferências, guia Conexão.
@@ -76,6 +76,7 @@ Vídeo, área de trabalho compartilhada, contas de usuário e lista de banidos, 
 CRÉDITOS
 O arquivo Placasom.exe, que captura o som de um programa, vem da Mini Mesa de Som, de Vinicius Siqueira, com licença MIT.
 A biblioteca nvdaControllerClient64.dll é da NV Access, com licença LGPL 2.1.
+O 7za.exe é o 7-Zip, de Igor Pavlov, com licença LGPL.
 O programa usa Python, wxPython, yt-dlp e Deno. As licenças estão na pasta apoio.
 
 LICENÇA
