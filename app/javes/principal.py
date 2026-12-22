@@ -1,0 +1,2481 @@
+"""Janela principal. A ordem dos controles e dos menus segue o cliente oficial
+(Client/qtTeamTalk/mainwindow.ui): árvore de canais, volume principal,
+ganho do microfone, nível de ativação de voz e guias."""
+import ctypes
+import logging
+import os
+import re
+import tempfile
+import threading
+import time
+import webbrowser
+from ctypes import byref
+from datetime import datetime
+
+import wx
+
+from . import NOME, VERSAO, atualizador, captura, dialogos as D, historico, pastas, tocador, ttfile, youtube
+from .config import CATEGORIA_DO_EVENTO, PASTA
+from .fala import Fala
+from .nucleo import IGNORAR, Nucleo, T, erro_texto, foto, para_volume, partes_de_texto, tamanho_legivel
+
+E, F, S, R = T.ClientEvent, T.ClientFlags, T.StreamType, T.UserRight
+MODO = 0xFF
+GENEROS = (0x0, 0x100, 0x1000)                 # masculino, feminino, neutro
+GENERO_MASCARA = 0x1100
+TODOS = 0xFFF                                  # TT_CLASSROOM_FREEFORALL
+TX_MIDIA, MIDIA_PAUSADA = 0x800, 0x2000        # STATUSMODE_* de common.h
+
+# Tipos de inscrição e as teclas do original: Ctrl+número e Ctrl+Shift+número
+INSCRICOES = [(0x1, "Mensagens &privadas", "1"), (0x2, "Mensagens de &canal", "2"),
+              (0x4, "Mensagens &globais", "3"), (0x10, "&Voz", "4"), (0x20, "V&ídeo", "5"),
+              (0x40, "Área de &trabalho", "6"), (0x100, "&Mídia", "8")]
+INTERCEPTAR = [(b << 16, n, k) for b, n, k in INSCRICOES if b != 0x4]
+PERMISSOES = [(0x1, "&Voz", "Q"), (0x2, "V&ídeo", "W"), (0x10, "Área de &trabalho", "E"),
+              (0xC, "&Mídia", "R"), (0x40, "Mensagens de &canal", "T")]
+
+# menu, submenu, id, texto, atalho, marcável. Depois dos dois-pontos do id vai o argumento.
+COMANDOS = [
+    ("C&liente", "", "conectar", "&Conectar ou desconectar...", "F2", False),
+    ("C&liente", "", "preferencias", "&Preferências...", "F4", False),
+    ("C&liente", "Configuração de &som", "atualizar_som", "&Atualizar dispositivos de som", "", False),
+    ("C&liente", "Configuração de &som", "eco", "Cancelamento de &eco", "", True),
+    ("C&liente", "Configuração de &som", "agc", "Controle automático de &ganho", "", True),
+    ("C&liente", "Configuração de &som", "ruido", "Redução de &ruído", "", True),
+    ("C&liente", "", "gravar", "&Gravar conversas em disco...", "Ctrl+Alt+A", True),
+    ("C&liente", "", "falar_estatisticas", "Falar &estatísticas da conexão", "Ctrl+T", False),
+    ("C&liente", "", "historico", "Procurar no &histórico...", "Ctrl+F", False),
+    ("C&liente", "", "novidades", "Ver as &novidades da versão " + VERSAO, "", False),
+    ("C&liente", "", "sair", "Sai&r", "Alt+F4", False),
+    ("&Eu", "", "apelido", "Modificar a&pelido...", "F5", False),
+    ("&Eu", "", "status", "Modificar s&tatus...", "F6", False),
+    ("&Eu", "", "pergunta", "Modo de per&gunta", "Ctrl+F6", True),
+    ("&Eu", "", "nao_perturbe", "&Não perturbe", "Ctrl+Shift+N", True),
+    ("&Eu", "", "ouvir_me", "&Ouvir a mim mesmo", "Ctrl+Shift+3", True),
+    ("&Eu", "", "ptt", "Pres&sionar para falar", "Ctrl+Shift+T", True),
+    ("&Eu", "", "ativacao", "Ativação por &voz", "Ctrl+Shift+A", True),
+    ("&Eu", "No&tificações", "fala", "&Fala dos eventos", "Ctrl+Alt+S", True),
+    ("&Eu", "No&tificações", "sons", "Eventos &sonoros", "Ctrl+Alt+Z", True),
+    ("&Usuários", "", "info_usuario", "&Ver informações do usuário...", "Ctrl+I", False),
+    ("&Usuários", "", "falar_usuario", "&Falar informações do usuário", "Ctrl+G", False),
+    ("&Usuários", "", "mensagens", "&Mensagens...", "Ctrl+E", False),
+    ("&Usuários", "", "operador", "Dar ou tirar &operador", "Ctrl+O", False),
+    ("&Usuários", "", "volume_usuario", "Vo&lume...", "Ctrl+U", False),
+    ("&Usuários", "M&udo", "mudo_voz", "Mudo na &voz", "Ctrl+Shift+M", False),
+    ("&Usuários", "M&udo", "mudo_midia", "Mudo na &mídia", "Ctrl+Alt+Shift+M", False),
+    ("&Usuários", "Chutar e &banir", "expulsar_canal", "Chutar do &canal", "Ctrl+K", False),
+    ("&Usuários", "Chutar e &banir", "banir_canal", "&Banir do canal", "Ctrl+B", False),
+    ("&Usuários", "Chutar e &banir", "expulsar_servidor", "Chutar do &servidor", "Ctrl+Alt+K", False),
+    ("&Usuários", "Chutar e &banir", "banir_servidor", "Ba&nir do servidor", "Ctrl+Alt+B", False),
+] + [("&Usuários", "&Inscrições", "inscrever:%d" % b, n, "Ctrl+" + k, True) for b, n, k in INSCRICOES] + [
+    ("&Usuários", "Interce&ptar", "inscrever:%d" % b, n, "Ctrl+Shift+" + k, True) for b, n, k in INTERCEPTAR] + [
+    ("&Usuários", "Controle de &transmissão", "permitir:%d" % b, "Permitir " + n.replace("&", ""),
+     "Ctrl+Alt+" + k, True) for b, n, k in PERMISSOES] + [
+    ("&Usuários", "Controle de &transmissão", "permitir_todos:%d" % b, "Permitir a todos " + n.replace("&", ""),
+     "Ctrl+Alt+Shift+" + k, True) for b, n, k in PERMISSOES] + [
+    ("&Usuários", "&Avançado", "volume:voz:5", "&Aumentar o volume da voz", "Ctrl+Y", False),
+    ("&Usuários", "&Avançado", "volume:voz:-5", "&Diminuir o volume da voz", "Ctrl+H", False),
+    ("&Usuários", "&Avançado", "volume:midia:5", "Aumentar o volume da &mídia", "Ctrl+Shift+Y", False),
+    ("&Usuários", "&Avançado", "volume:midia:-5", "Diminuir o volume da mí&dia", "Ctrl+Shift+H", False),
+    ("&Usuários", "&Avançado", "mover_varios", "Mover &vários usuários...", "Ctrl+Alt+X", False),
+    ("&Usuários", "&Avançado", "mover", "Mover para outro &canal...", "Ctrl+Alt+M", False),
+    ("&Usuários", "", "mudo_todos", "Mudo para &todos", "Ctrl+M", True),
+    ("&Canais", "", "entrar_canal", "&Entrar no canal", "Ctrl+J", False),
+    ("&Canais", "", "sair_canal", "&Sair do canal", "Ctrl+L", False),
+    ("&Canais", "", "info_canal", "&Ver informações do canal...", "F3", False),
+    ("&Canais", "", "falar_canal", "Falar &informações do canal", "Ctrl+Alt+G", False),
+    ("&Canais", "", "estado_canal", "&Falar estado do canal", "Ctrl+Shift+G", False),
+    ("&Canais", "", "endereco_tt", "&Gerar endereço tt:// do canal", "Ctrl+Shift+R", False),
+    ("&Canais", "", "criar_canal", "&Criar canal...", "F7", False),
+    ("&Canais", "", "atualizar_canal", "&Atualizar canal...", "Shift+F7", False),
+    ("&Canais", "", "excluir_canal", "E&xcluir canal", "F8", False),
+    ("&Canais", "", "enviar_arquivo", "Env&iar arquivo...", "Shift+F5", False),
+    ("&Canais", "", "baixar_arquivo", "&Baixar arquivo...", "Shift+F6", False),
+    ("&Canais", "", "excluir_arquivo", "Excluir arqui&vo", "Shift+Del", False),
+    ("&Servidor", "", "online", "&Usuários online...", "Ctrl+Shift+U", False),
+    ("&Servidor", "", "global", "Mensagem &global...", "Ctrl+Shift+E", False),
+    ("&Servidor", "", "propriedades", "&Propriedades do servidor...", "F9", False),
+    ("&Servidor", "", "salvar_servidor", "&Salvar configuração", "Ctrl+Shift+S", False),
+    ("&Servidor", "", "estatisticas", "&Estatísticas do servidor...", "Shift+F9", False),
+    ("Transmitir (&Y)", "", "youtube", "&Música ou vídeo do YouTube...", "", False),
+    ("Transmitir (&Y)", "&Áudio do computador", "pc_tudo:1", "&Todos os programas, menos este, com o microfone", "", False),
+    ("Transmitir (&Y)", "&Áudio do computador", "pc_tudo:0", "Todos os programas, menos este, &sem o microfone", "", False),
+    ("Transmitir (&Y)", "&Áudio do computador", "pc_programa", "Um &programa aberto...", "", False),
+    ("Transmitir (&Y)", "", "transmitir", "&Arquivo do computador...", "Ctrl+S", False),
+    ("Transmitir (&Y)", "", "pausar", "&Pausar ou retomar", "Ctrl+P", False),
+    ("Transmitir (&Y)", "", "parar_transmissao", "Pa&rar a transmissão", "", False),
+    ("Transmitir (&Y)", "", "ir_transmissao", "&Ir para a lista da transmissão", "", False),
+    ("Transmitir (&Y)", "", "ir_tocador", "Ir para o &tocador do YouTube", "", False),
+    ("Transmitir (&Y)", "", "atualizar_yt", "Atualizar o &buscador do YouTube", "", False),
+    ("A&juda", "", "ajuda", "&Manual", "F1", False),
+    ("A&juda", "", "novidades_ajuda", "&Novidades desta versão", "", False),
+    ("A&juda", "", "procurar_atualizacao", "Procurar &atualizações...", "", False),
+    ("A&juda", "", "sobre", "&Sobre", "", False),
+]
+MENU_USUARIO = ["mensagens", "volume_usuario", "mudo_voz", "mudo_midia", "info_usuario",
+                "operador", "mover", "expulsar_canal", "banir_canal", "expulsar_servidor", "banir_servidor"]
+MENU_CANAL = ["entrar_canal", "sair_canal", "info_canal", "endereco_tt", "criar_canal", "atualizar_canal",
+              "excluir_canal", "enviar_arquivo"]
+
+TEXTOS = {c[2]: c[3] for c in COMANDOS}
+
+
+class _Inatividade(ctypes.Structure):
+    _fields_ = [("tam", ctypes.c_uint), ("quando", ctypes.c_uint)]
+
+
+def segundos_parado():
+    i = _Inatividade(ctypes.sizeof(_Inatividade), 0)
+    if not ctypes.windll.user32.GetLastInputInfo(byref(i)):
+        return 0
+    return ((ctypes.windll.kernel32.GetTickCount() - i.quando) & 0xFFFFFFFF) / 1000
+
+
+class Principal(wx.Frame):
+    def __init__(self, cfg, abrir=None):
+        super().__init__(None, title=NOME, size=(980, 680))
+        self.cfg, self.abrir_ao_iniciar = cfg, abrir
+        self.fala = Fala(cfg)
+        self.n = Nucleo(cfg)
+        self._zerar()
+        self.servidor = None
+        self.ultimo_canal = None         # (caminho, senha) para voltar após reconectar
+        self.reconectar_em = 0           # em passos do relógio lento
+        self.gravando = None
+        self.midia = None                # {"tipo", "titulo", "endereco", "pausado", "duracao", "posicao"}
+        self.ao_vivo = None              # captura.AoVivo, quando a transmissão é do computador
+        self.programas, self.programa_escolhido = [], 0
+        self.mic_tx = None               # True aberto, False fechado, None como a pessoa deixou
+        self.baixando, self.preparando, self.ultima_busca = None, False, ""
+        self.tocador = None              # tocador.Tocador, quando o YouTube não libera o download
+        self.yt_recusou = False          # nesta sessão, o YouTube já recusou um download
+        self.atualizando = False
+        self.pronta = ""                 # versão nova já baixada, esperando reiniciar
+        self.reiniciar = False
+        self.passos = 0
+        self.baixa = None                # {"titulo", "por"}, enquanto uma música é baixada
+        self.np = None                   # status anterior, enquanto o não perturbe está ativado
+        self.np_avisados = {}            # usuário -> hora da última resposta automática
+        self.fala.filtro = self.n.filtro = self.recebe
+        self.privadas, self.partes = {}, {}
+        self.status_modo, self.ausente_auto = 0, False
+        self.status_texto = cfg["status_msg"]
+        self.ptt_apertado = self.ptt_ligado = False
+        self.eu_falando = False
+        self._montar_menu()
+        self._montar_janela()
+        self.CreateStatusBar()
+        self.Bind(wx.EVT_CLOSE, self.ao_fechar)
+        self.Bind(wx.EVT_MENU_OPEN, self.ao_abrir_menu)
+        self.rapido, self.lento = wx.Timer(self), wx.Timer(self)
+        self.Bind(wx.EVT_TIMER, self.ao_passo, self.rapido)
+        self.Bind(wx.EVT_TIMER, self.ao_segundo, self.lento)
+        for erro in self.n.iniciar_som():
+            self.registrar(erro)
+        if cfg["ativacao_voz"]:
+            T._EnableVoiceActivation(self.n._tt, True)
+        self._mostrar_nivel()
+        self.arvore.SetFocus()
+        self.rapido.Start(20)
+        self.lento.Start(1000)
+        wx.CallAfter(self.ao_iniciar)
+
+    def _zerar(self):
+        self.usuarios, self.canais, self.itens = {}, {}, {}
+        self.arquivos, self.comandos_em_curso, self.senhas = [], {}, {}
+        self.comando_atual, self.meu_canal, self.cabeca_fila = 0, 0, False
+        self.anunciados, self.mudos = set(), set()
+        self.alvo = 0                    # usuário escolhido fora da árvore, na lista de usuários online
+
+    # ================================================================ montagem
+    def _montar_menu(self):
+        self.ids, self.itens_menu = {}, {}
+        barra, menus, subs = wx.MenuBar(), {}, {}
+        for menu, sub, ident, texto, atalho, marcavel in COMANDOS:
+            if ident == "novidades" and not self.cfg["novidades_pendentes"]:
+                continue             # só aparece para quem deixou para ver mais tarde
+            if menu not in menus:
+                menus[menu] = wx.Menu()
+                barra.Append(menus[menu], menu)
+            destino = menus[menu]
+            if sub:
+                if (menu, sub) not in subs:
+                    subs[menu, sub] = wx.Menu()
+                    destino.AppendSubMenu(subs[menu, sub], sub)
+                destino = subs[menu, sub]
+            num = wx.NewIdRef()
+            self.ids[ident] = num
+            tecla = self.cfg["atalhos"].get(ident, atalho)
+            item = destino.Append(num, texto + ("\t" + tecla if tecla else ""),
+                                  kind=wx.ITEM_CHECK if marcavel else wx.ITEM_NORMAL)
+            self.itens_menu[ident] = item
+            self.Bind(wx.EVT_MENU, lambda e, i=ident: self.executar(i), id=num)
+        antiga = self.GetMenuBar()
+        self.SetMenuBar(barra)
+        if antiga:
+            antiga.Destroy()
+        self._marcar_menus()
+
+    def executar(self, ident):
+        nome, *argumentos = ident.split(":")
+        getattr(self, "cmd_" + nome)(*argumentos)
+        self._marcar_menus()
+
+    def _marcar_menus(self):
+        c, m = self.cfg, self.itens_menu
+        for ident, valor in (("eco", c["cancelar_eco"]), ("agc", c["ganho_automatico"]),
+                             ("ruido", c["reduzir_ruido"]), ("gravar", bool(self.gravando)),
+                             ("pergunta", self.status_modo & MODO == 2), ("ouvir_me", c["ouvir_a_mim"]),
+                             ("ptt", c["ptt_ativo"]), ("ativacao", self.n.tem(F.CLIENT_SNDINPUT_VOICEACTIVATED)),
+                             ("fala", c["fala_ativa"]), ("sons", c["sons_ativos"]),
+                             ("mudo_todos", self.n.tem(F.CLIENT_SNDOUTPUT_MUTE)), ("nao_perturbe", self.np is not None)):
+            m[ident].Check(valor)
+        tipo, uid = self.selecionado() if self.itens else (None, 0)
+        u = self.usuarios.get(uid) if tipo == "u" else None
+        for bit, *_ in INSCRICOES + INTERCEPTAR:
+            m["inscrever:%d" % bit].Check(bool(u and u.uLocalSubscriptions & bit))
+        cid = u.nChannelID if u else uid if tipo == "c" else self.meu_canal
+        livres = self._transmissores(cid) if cid in self.canais else {}
+        for bit, *_ in PERMISSOES:
+            m["permitir:%d" % bit].Check(bool(u and livres.get(uid, 0) & bit))
+            m["permitir_todos:%d" % bit].Check(bool(livres.get(TODOS, 0) & bit))
+
+    def ao_abrir_menu(self, e):
+        self._marcar_menus()
+        e.Skip()
+
+    def _montar_janela(self):
+        p = wx.Panel(self)
+        esq = D.Formulario(p, letras=False)
+        self.arvore = esq.rotulado("Lista de &canais:", lambda: wx.TreeCtrl(
+            p, style=wx.TR_HAS_BUTTONS | wx.TR_LINES_AT_ROOT | wx.TR_SINGLE))
+        esq.s.GetItem(self.arvore).SetProportion(1)
+        self.volume = esq.nivel("&Volume principal:", self.cfg["volume"])
+        self.microfone = esq.nivel("&Ganho do microfone:", self.cfg["microfone"])
+        self.nivel = esq.nivel("&Nível de ativação de voz:", self.cfg["nivel_voz"])
+        self.rotulo_nivel = self.nivel.GetPrevSibling()
+        self.transmissao = esq.rotulado("Transmissão:", lambda: D.ListaTransmissao(p, self))
+        self.transmissao.SetMinSize((-1, 130))
+        self.rotulo_transmissao = self.transmissao.GetPrevSibling()
+        self.rotulo_transmissao.Hide()
+        self.transmissao.Hide()
+        self.guias = wx.Notebook(p)
+        self.guias.SetName("Guias")
+        self._guia_chat()
+        self._guia_arquivos()
+        self._guia_midia()
+        geral = wx.BoxSizer(wx.HORIZONTAL)
+        geral.Add(esq.s, 2, wx.EXPAND)
+        geral.Add(self.guias, 3, D.BORDA, 4)
+        p.SetSizer(geral)
+        self.painel_esq = esq.s
+        self.volume.Bind(wx.EVT_SLIDER, lambda e: self._mudou_nivel("volume", self.volume))
+        self.microfone.Bind(wx.EVT_SLIDER, lambda e: self._mudou_nivel("microfone", self.microfone))
+        self.nivel.Bind(wx.EVT_SLIDER, lambda e: self._mudou_nivel("nivel_voz", self.nivel))
+        self.arvore.Bind(wx.EVT_TREE_ITEM_ACTIVATED, self.ao_ativar)
+        self.arvore.Bind(wx.EVT_CONTEXT_MENU, self.ao_menu_contexto)
+        self.raiz_vazia()
+
+    def _guia_chat(self):
+        p = wx.Panel(self.guias)
+        f = D.Formulario(p, letras=False)
+        self.chat = f.lista("&Histórico do chat:")
+        f.s.GetItem(self.chat).SetProportion(1)
+        self.campo = f.rotulado("&Mensagem:", lambda: wx.TextCtrl(p, style=wx.TE_PROCESS_ENTER))
+        self.botao_enviar = f.botao("&Enviar", self.enviar_canal)
+        p.SetSizer(f.s)
+        self.campo.Bind(wx.EVT_TEXT_ENTER, lambda e: self.enviar_canal())
+        self.chat.Bind(wx.EVT_KEY_DOWN, self.ao_teclar_chat)
+        self.guias.AddPage(p, "Chat")
+
+    def _guia_arquivos(self):
+        p = wx.Panel(self.guias)
+        f = D.Formulario(p, letras=False)
+        self.lista_arquivos = f.rotulado("&Arquivos no canal:", lambda: wx.ListCtrl(
+            p, style=wx.LC_REPORT | wx.LC_SINGLE_SEL))
+        f.s.GetItem(self.lista_arquivos).SetProportion(1)
+        for n, (titulo, largura) in enumerate((("Nome", 220), ("Tamanho", 80), ("Dono", 100), ("Enviado em", 140))):
+            self.lista_arquivos.InsertColumn(n, titulo, width=largura)
+        self.lista_arquivos.Bind(wx.EVT_LIST_ITEM_ACTIVATED, lambda e: self.cmd_baixar_arquivo())
+        f.botao("&Baixar", self.cmd_baixar_arquivo)
+        f.botao("E&xcluir", self.cmd_excluir_arquivo)
+        f.botao("En&viar arquivo...", self.cmd_enviar_arquivo)
+        p.SetSizer(f.s)
+        self.guias.AddPage(p, "Arquivos")
+
+    def _guia_midia(self):
+        p = wx.Panel(self.guias)
+        f = D.Formulario(p, letras=False)
+        self.midia_arquivo = f.texto("&Arquivo para transmitir ao canal:", self.cfg["midia_arquivo"])
+        f.botao("Pr&ocurar...", self.escolher_midia)
+        self.botao_midia = f.botao("Re&produzir", self.reproduzir_ou_pausar)
+        f.botao("Pa&rar", lambda: self.parar_midia())
+        self.midia_info = f.texto("&Informações da mídia:", "Nenhuma mídia tocando", leitura=True)
+        self.midia_posicao = f.nivel("&Posição, em por cento:", 0)
+        self.midia_volume = f.nivel("&Volume da transmissão (50 é o normal):", self.cfg["midia_volume"])
+        self.midia_repetir = f.caixa("Repe&tir ao terminar", self.cfg["midia_repetir"])
+        p.SetSizer(f.s)
+        self.midia_posicao.Bind(wx.EVT_SLIDER, lambda e: self.mudar_posicao())
+        self.midia_volume.Bind(wx.EVT_SLIDER, lambda e: self.mudar_volume_midia())
+        self.midia_repetir.Bind(wx.EVT_CHECKBOX, lambda e: self.cfg.__setitem__(
+            "midia_repetir", self.midia_repetir.Value))
+        self.guias.AddPage(p, "Mídia")
+
+    # ================================================================ utilidades
+    def ao_iniciar(self):
+        atualizador.abriu_bem()
+        self._oferecer_novidades()
+        if self.cfg.aviso:
+            D.avisar(self, self.cfg.aviso)
+        if self.abrir_ao_iniciar:
+            try:
+                alvo = self.abrir_ao_iniciar
+                s = ttfile.ler_endereco(alvo) if alvo.lower().startswith("tt:") else ttfile.ler_arquivo(alvo)[0]
+                self.conectar(s)
+            except (OSError, ValueError) as erro:
+                D.avisar(self, "Não consegui abrir: %s" % erro)
+        elif self.cfg["conectar_ultimo"] and self.cfg["ultimo_servidor"]:
+            self.conectar(dict(self.cfg["ultimo_servidor"]))
+        elif self.cfg["lista_ao_iniciar"]:
+            self.cmd_conectar()
+
+    def registrar(self, texto):
+        """Escreve na guia Chat e na barra de status, sem mexer na posição de quem está lendo."""
+        if self.cfg["mostrar_hora"]:
+            linha = "%s, %s" % (texto, datetime.now().strftime("%H:%M"))
+        else:
+            linha = texto
+        linha = linha.replace("\r\n", " ").replace("\n", " ")
+        lendo = self.FindFocus() is self.chat
+        atual = self.chat.GetSelection()
+        self.chat.Append(linha)
+        if self.chat.Count > 3000:
+            self.chat.Delete(0)
+            if lendo and atual > 0:
+                self.chat.SetSelection(atual - 1)
+        if not lendo:
+            self.chat.SetSelection(self.chat.Count - 1)
+        if self.GetStatusBar():
+            self.SetStatusText(texto.replace("\n", " "))
+
+    def avisar_evento(self, evento_fala, texto, som=None):
+        self.registrar(texto)
+        self.fala.evento(evento_fala, texto)
+        if som:
+            self.n.tocar(som)
+
+    def opcao(self, texto):
+        self.registrar(texto)
+        self.fala.evento("opcoes", texto)
+
+    def problema(self, texto):
+        """Resposta a um comando que não deu certo: sempre fala."""
+        self.registrar(texto)
+        self.fala.dizer(texto)
+
+    def nome(self, u):
+        if self.cfg["mostrar_login"] and u.szUsername:
+            return u.szUsername
+        return u.szNickname or u.szUsername or "Sem nome"
+
+    def nome_canal(self, cid):
+        c = self.canais.get(cid)
+        if not c:
+            return "canal desconhecido"
+        return c.szName if c.nParentID else (self.n.getServerProperties().szServerName or "canal principal")
+
+    def comando(self, num, tipo, dados=None):
+        """Guarda o tipo do comando enviado, para tratar a resposta. Zero ou menos é falha."""
+        if num > 0:
+            self.comandos_em_curso[num] = (tipo, dados)
+            return True
+        self.problema("Não consegui enviar o comando ao servidor")
+        return False
+
+    def exigir_conexao(self):
+        if self.n.conectado():
+            return True
+        self.problema("Você não está conectado a um servidor")
+        return False
+
+    def exigir_canal(self):
+        if self.exigir_conexao() and self.meu_canal:
+            return True
+        if self.n.conectado():
+            self.problema("Você não está em um canal")
+        return False
+
+    def selecionado(self):
+        i = self.arvore.GetSelection()
+        dado = self.arvore.GetItemData(i) if i and i.IsOk() else None
+        return dado or (None, 0)
+
+    def usuario_sel(self):
+        if not self.exigir_conexao():
+            return None
+        if self.alvo:
+            if self.alvo not in self.usuarios:
+                self.problema("Este usuário saiu do servidor")
+            return self.usuarios.get(self.alvo)
+        tipo, ident = self.selecionado()
+        if tipo == "u" and ident in self.usuarios:
+            return self.usuarios[ident]
+        self.problema("Selecione um usuário na lista de canais")
+        return None
+
+    def canal_sel(self):
+        """O canal selecionado, ou o canal do usuário selecionado."""
+        if not self.exigir_conexao():
+            return None
+        tipo, ident = self.selecionado()
+        if tipo == "u" and ident in self.usuarios:
+            ident = self.usuarios[ident].nChannelID
+        if ident in self.canais:
+            return self.canais[ident]
+        self.problema("Selecione um canal na lista de canais")
+        return None
+
+    # ================================================================ árvore
+    def raiz_vazia(self):
+        self.arvore.DeleteAllItems()
+        self.itens = {}
+        self.arvore.SelectItem(self.arvore.AddRoot("Desconectado"))
+
+    def texto_item(self, chave):
+        tipo, ident = chave
+        if tipo == "c":
+            c = self.canais[ident]
+            texto = self.nome_canal(ident)
+            if self.cfg["mostrar_contagem"]:
+                texto += " (%d)" % sum(u.nChannelID == ident for u in self.usuarios.values())
+            if c.uChannelType & 0x40:
+                texto += ", oculto"
+            if c.bPassword:
+                texto += ", protegido por senha"
+            if self.cfg["mostrar_topico"] and c.szTopic:
+                texto += ", tópico: " + c.szTopic
+            return texto
+        u = self.usuarios[ident]
+        partes = [self.nome(u)]
+        modo = u.nStatusMode & MODO
+        if self.cfg["mostrar_status"]:
+            partes.append({1: "ausente", 2: "pergunta"}.get(modo, "disponível"))
+            if u.szStatusMsg:
+                partes.append(u.szStatusMsg)
+        eu = ident == self.n.getMyUserID()
+        if self.cfg["mostrar_falando"] and (self.eu_falando if eu else u.uUserState & T.UserState.USERSTATE_VOICE):
+            partes.append("falando")
+        if u.nStatusMode & TX_MIDIA:
+            partes.append("transmitindo mídia")
+        elif u.nStatusMode & MIDIA_PAUSADA:
+            partes.append("mídia pausada")
+        if (ident, S.STREAMTYPE_VOICE) in self.mudos:
+            partes.append("mudo")
+        if (ident, S.STREAMTYPE_MEDIAFILE_AUDIO) in self.mudos:
+            partes.append("mídia muda")
+        if u.nChannelID and self.n.operador(u.nChannelID, ident):
+            partes.append("operador")
+        if u.uUserType & T.UserType.USERTYPE_ADMIN:
+            partes.append("administrador")
+        return ", ".join(partes)
+
+    def _ordem(self, chave):
+        tipo, ident = chave
+        if tipo == "u":
+            return 0, self.nome(self.usuarios[ident]).casefold(), ident
+        return 1, self.canais[ident].szName.casefold(), ident
+
+    def por_item(self, chave):
+        if chave in self.itens:
+            self.atualizar_item(chave)
+            return
+        tipo, ident = chave
+        pai = self.canais[ident].nParentID if tipo == "c" else self.usuarios[ident].nChannelID
+        if not pai:
+            if tipo == "c":
+                self.arvore.DeleteAllItems()
+                self.itens = {chave: self.arvore.AddRoot(self.texto_item(chave), data=chave)}
+                self.arvore.SelectItem(self.itens[chave])
+            return
+        item_pai = self.itens.get(("c", pai))
+        if not item_pai:
+            return
+        posicao, ordem = 0, self._ordem(chave)
+        filho, cookie = self.arvore.GetFirstChild(item_pai)
+        while filho.IsOk() and self._ordem(self.arvore.GetItemData(filho)) < ordem:
+            posicao += 1
+            filho, cookie = self.arvore.GetNextChild(item_pai, cookie)
+        self.itens[chave] = self.arvore.InsertItem(item_pai, posicao, self.texto_item(chave), data=chave)
+        if tipo == "u":
+            self.atualizar_item(("c", pai))
+        if self.cfg["expandir_canais"] or pai == self.n.getRootChannelID() or pai == self.meu_canal:
+            self.arvore.Expand(item_pai)
+
+    def tirar_item(self, chave):
+        item = self.itens.pop(chave, None)
+        if not item:
+            return
+        pai = self.arvore.GetItemParent(item)
+        if self.arvore.GetSelection() == item and pai.IsOk():
+            vizinho = self.arvore.GetNextSibling(item)
+            if not vizinho.IsOk():
+                vizinho = self.arvore.GetPrevSibling(item)
+            self.arvore.SelectItem(vizinho if vizinho.IsOk() else pai)
+        self.arvore.Delete(item)
+
+    def atualizar_item(self, chave):
+        item = self.itens.get(chave)
+        if item:
+            texto = self.texto_item(chave)
+            if texto != self.arvore.GetItemText(item):   # evita o leitor de tela repetir
+                self.arvore.SetItemText(item, texto)
+
+    def ao_ativar(self, e):
+        tipo, ident = self.selecionado()
+        if tipo == "u":
+            self.cmd_mensagens()
+        elif tipo == "c":
+            self.cmd_sair_canal() if ident == self.meu_canal else self.cmd_entrar_canal()
+        else:
+            self.cmd_conectar()
+
+    def ao_menu_contexto(self, e):
+        tipo, uid = self.selecionado()
+        menu = wx.Menu()
+        opcoes = self.opcoes_usuario(uid) if tipo == "u" else [
+            (i, TEXTOS[i]) for i in (MENU_CANAL if tipo == "c" else ["conectar"])]
+        for ident, texto in opcoes:
+            menu.Append(self.ids[ident], texto)
+        self.arvore.PopupMenu(menu)
+        menu.Destroy()
+
+    def opcoes_usuario(self, uid):
+        """Os comandos que servem para este usuário e que eu tenho direito de usar."""
+        u = self.usuarios.get(uid)
+        if not u:
+            return []
+        fora = set()
+        if uid == self.n.getMyUserID():
+            fora |= {"mensagens", "expulsar_canal", "banir_canal", "expulsar_servidor", "banir_servidor"}
+        if not u.nChannelID:
+            fora |= {"operador", "expulsar_canal", "banir_canal"}
+        opero = bool(u.nChannelID) and self.n.operador(u.nChannelID)
+        if not self.n.pode(R.USERRIGHT_KICK_USERS):
+            fora |= {"expulsar_servidor"} | (set() if opero else {"expulsar_canal"})
+        if not self.n.pode(R.USERRIGHT_BAN_USERS):
+            fora |= {"banir_servidor"} | (set() if opero else {"banir_canal"})
+        if not self.n.pode(R.USERRIGHT_MOVE_USERS):
+            fora.add("mover")
+        return [(i, TEXTOS[i]) for i in MENU_USUARIO if i not in fora]
+
+    # ================================================================ relógios
+    def ao_passo(self, _):
+        for _ in range(300):
+            msg = self.n.getMessage(0)
+            if not msg.nClientEvent:
+                break
+            self.tratar(msg)
+        self._verificar_ptt()
+        falando = self.n.falando()
+        if falando != self.eu_falando:
+            self.eu_falando = falando
+            self.atualizar_item(("u", self.n.getMyUserID()))
+
+    def ao_segundo(self, _):
+        self.passos += 1
+        if self.cfg["atualizar_sozinho"] and self.passos % 10800 == 8 and pastas.BASE:
+            self.atualizar_programa()
+        if self.pronta and self.passos % 15 == 0:
+            self._oferecer_reinicio()
+        self._acompanhar_tocador()
+        if self.reconectar_em:
+            self.reconectar_em -= 1
+            if not self.reconectar_em:
+                self._ligar()
+        self._verificar_ausencia()
+        self.transmissao.atualizar()
+        if self.ao_vivo and self.ao_vivo.fonte.erro:
+            erro, self.ao_vivo.fonte.erro = self.ao_vivo.fonte.erro, ""
+            self.problema(erro + ". Escolha outro programa na lista da transmissão, ou pare a transmissão")
+
+    def _verificar_ptt(self):
+        c = self.cfg
+        if not c["ptt_ativo"] or not c["ptt_teclas"]:
+            return
+        apertado = all(D.tecla_apertada(v) for v in c["ptt_teclas"])
+        if apertado == self.ptt_apertado:
+            return
+        self.ptt_apertado = apertado
+        if c["ptt_trava"]:
+            if apertado:
+                self._transmitir_voz(not self.ptt_ligado)
+        else:
+            self._transmitir_voz(apertado)
+
+    def _transmitir_voz(self, ligar):
+        if ligar and not self.meu_canal:
+            return
+        if ligar == self.ptt_ligado:
+            return
+        self.ptt_ligado = ligar
+        self._aplicar_voz()
+        self.n.tocar("tecla_falar")
+        if self.cfg["ptt_trava"]:
+            self.fala.evento("transmissao", "Falando" if ligar else "Parou de falar")
+
+    def _aplicar_voz(self):
+        """Junta a tecla de falar, a ativação por voz e o microfone da transmissão."""
+        self.n.enableVoiceTransmission(bool(self.meu_canal) and (self.ptt_ligado or self.mic_tx is True))
+        quer = self.cfg["ativacao_voz"] and self.mic_tx is not False
+        if quer != self.n.tem(F.CLIENT_SNDINPUT_VOICEACTIVATED):
+            T._EnableVoiceActivation(self.n._tt, quer)
+
+    def _verificar_ausencia(self):
+        limite = self.cfg["ausente_segundos"]
+        if not limite or not self.n.conectado():
+            return
+        parado = segundos_parado() >= limite
+        if parado and not self.ausente_auto and self.status_modo & MODO == 0:
+            self.ausente_auto = True
+            self.status_modo |= 1
+            self.enviar_status(self.cfg["ausente_msg"] or self.status_texto)
+        elif not parado and self.ausente_auto:
+            self.ausente_auto = False
+            self.status_modo &= ~MODO
+            self.enviar_status()
+
+    # ================================================================ eventos do SDK
+    def tratar(self, m):
+        e = m.nClientEvent
+        if e == E.CLIENTEVENT_CON_SUCCESS:
+            s = self.servidor
+            num = self.n.doLogin(s["apelido"] or self.cfg["apelido"], s["usuario"], s["senha"],
+                                 "%s %s" % (NOME, VERSAO))
+            self.comando(num, "login")
+        elif e == E.CLIENTEVENT_CON_FAILED:
+            self.n.disconnect()
+            self.avisar_evento("conexao", "Não consegui conectar a %s" % self.servidor["nome"])
+            if self.ultimo_canal is not None and self.cfg["reconectar"]:
+                self.reconectar_em = 5
+        elif e == E.CLIENTEVENT_CON_CRYPT_ERROR:
+            self.n.disconnect()
+            self.problema("Erro de criptografia: %s" % m.clienterrormsg.szErrorMsg)
+        elif e == E.CLIENTEVENT_CON_LOST:
+            self._conexao_perdida()
+        elif e == E.CLIENTEVENT_CMD_PROCESSING:
+            if m.bActive:
+                self.comando_atual = m.nSource
+            else:
+                self.comando_atual = 0
+                tipo, dados = self.comandos_em_curso.pop(m.nSource, (None, None))
+                if tipo:
+                    self._comando_concluido(tipo, dados)
+        elif e == E.CLIENTEVENT_CMD_ERROR:
+            tipo, dados = self.comandos_em_curso.pop(m.nSource, (None, None))
+            wx.CallAfter(self._erro_comando, m.clienterrormsg.nErrorNo, m.clienterrormsg.szErrorMsg, tipo, dados)
+        elif e == E.CLIENTEVENT_CMD_MYSELF_LOGGEDOUT:
+            wx.CallAfter(self.desconectar)
+        elif e == E.CLIENTEVENT_CMD_MYSELF_KICKED:
+            quem = self.nome(m.user) if m.ttType == T.TTType.USER else "usuário desconhecido"
+            self.avisar_evento("conexao", "Você foi expulso do %s por %s" % (
+                "canal" if m.nSource else "servidor", quem))
+            if not m.nSource:
+                self.ultimo_canal = None      # expulsão do servidor não reconecta
+        elif e == E.CLIENTEVENT_CMD_SERVER_UPDATE:
+            self.atualizar_item(("c", self.n.getRootChannelID()))
+            self._titulo()
+        elif e == E.CLIENTEVENT_CMD_SERVERSTATISTICS:
+            wx.CallAfter(self._mostrar_estatisticas, foto(m.serverstatistics))
+        elif e in (E.CLIENTEVENT_CMD_CHANNEL_NEW, E.CLIENTEVENT_CMD_CHANNEL_UPDATE):
+            self._canal_mudou(m.channel)
+        elif e == E.CLIENTEVENT_CMD_CHANNEL_REMOVE:
+            self.tirar_item(("c", m.channel.nChannelID))
+            self.canais.pop(m.channel.nChannelID, None)
+        elif e == E.CLIENTEVENT_CMD_USER_LOGGEDIN:
+            u = foto(m.user)
+            self.usuarios[u.nUserID] = u
+            self._preparar_usuario(u)
+            if self._anunciar(u):
+                self.avisar_evento("entrou_servidor", "%s conectou-se" % self.nome(u), "entrou_servidor")
+        elif e == E.CLIENTEVENT_CMD_USER_LOGGEDOUT:
+            u = foto(m.user)
+            self.tirar_item(("u", u.nUserID))
+            self.usuarios.pop(u.nUserID, None)
+            self.anunciados.discard(u.nUserID)
+            if self._anunciar(u):
+                self.avisar_evento("saiu_servidor", "%s desconectou-se" % self.nome(u), "saiu_servidor")
+        elif e == E.CLIENTEVENT_CMD_USER_UPDATE:
+            self._usuario_mudou(foto(m.user))
+        elif e == E.CLIENTEVENT_USER_STATECHANGE:
+            u = foto(m.user)
+            if u.nUserID in self.usuarios:
+                self.usuarios[u.nUserID] = u
+                self.atualizar_item(("u", u.nUserID))
+        elif e == E.CLIENTEVENT_CMD_USER_JOINED:
+            self._usuario_entrou(foto(m.user))
+        elif e == E.CLIENTEVENT_CMD_USER_LEFT:
+            self._usuario_saiu(m.nSource, foto(m.user))
+        elif e == E.CLIENTEVENT_CMD_USER_TEXTMSG:
+            self._mensagem(m.textmessage)
+        elif e in (E.CLIENTEVENT_CMD_FILE_NEW, E.CLIENTEVENT_CMD_FILE_REMOVE):
+            self._arquivo_mudou(m.remotefile, e == E.CLIENTEVENT_CMD_FILE_NEW)
+        elif e == E.CLIENTEVENT_FILETRANSFER:
+            self._transferencia(m.filetransfer)
+        elif e == E.CLIENTEVENT_INTERNAL_ERROR:
+            self.problema(erro_texto(m.clienterrormsg.nErrorNo, m.clienterrormsg.szErrorMsg))
+        elif e == E.CLIENTEVENT_VOICE_ACTIVATION:
+            self.n.tocar("transmissao_iniciada" if m.bActive else "transmissao_parada")
+        elif e == E.CLIENTEVENT_STREAM_MEDIAFILE:
+            self._midia_mudou(m.mediafileinfo)
+        elif e in (E.CLIENTEVENT_SOUNDDEVICE_NEW_DEFAULT_INPUT, E.CLIENTEVENT_SOUNDDEVICE_NEW_DEFAULT_OUTPUT,
+                   E.CLIENTEVENT_SOUNDDEVICE_NEW_DEFAULT_INPUT_COMDEVICE,
+                   E.CLIENTEVENT_SOUNDDEVICE_NEW_DEFAULT_OUTPUT_COMDEVICE):
+            self._som_mudou()
+        elif e == E.CLIENTEVENT_SOUNDDEVICE_UNPLUGGED:
+            self.registrar("Dispositivo de som desconectado: %s" % m.sounddevice.szDeviceName)
+            self._som_mudou(True)
+
+    def _som_mudou(self, forcar=False):
+        if forcar or not self.cfg["entrada_uid"] or not self.cfg["saida_uid"]:
+            wx.CallAfter(self.reiniciar_som)
+
+    def reiniciar_som(self):
+        for erro in self.n.iniciar_som():
+            self.problema(erro)
+        self._aplicar_voz()
+
+    def _anunciar(self, u):
+        """Não anuncia quem já estava lá quando eu entrei, nem a mim mesmo."""
+        tipo = self.comandos_em_curso.get(self.comando_atual, (None,))[0]
+        return tipo != "login" and u.nUserID != self.n.getMyUserID()
+
+    # ---- conexão
+    def conectar(self, servidor):
+        self.desconectar(silencio=True)
+        self.servidor = servidor
+        self.ultimo_canal = None
+        self.cfg["ultimo_servidor"] = dict(servidor)
+        self.cfg.salvar()
+        self._ligar()
+
+    def _ligar(self):
+        s = self.servidor
+        self.n.disconnect()
+        self.registrar("Conectando a %s" % s["nome"])
+        if s["criptografado"] and not self._certificados(s):
+            self.problema("Não consegui preparar os certificados deste servidor")
+            return
+        if not self.n.connect(s["endereco"], s["tcp"], s["udp"], self.cfg["porta_tcp_local"],
+                              self.cfg["porta_udp_local"], s["criptografado"]):
+            self.avisar_evento("conexao", "Não consegui conectar a %s" % s["nome"])
+            if self.ultimo_canal is not None and self.cfg["reconectar"]:
+                self.reconectar_em = 5
+
+    def _certificados(self, s):
+        if not (s["ca_pem"] or s["cert_pem"] or s["chave_pem"]):
+            return True
+        contexto, temporarios = T.EncryptionContext(), []
+        try:
+            for campo, dado in (("szCAFile", s["ca_pem"]), ("szCertificateFile", s["cert_pem"]),
+                                ("szPrivateKeyFile", s["chave_pem"])):
+                if dado:
+                    fd, caminho = tempfile.mkstemp(suffix=".pem", dir=PASTA)
+                    temporarios.append(caminho)
+                    with os.fdopen(fd, "w", encoding="utf-8") as arq:
+                        arq.write(dado)
+                    setattr(contexto, campo, caminho)
+            contexto.bVerifyPeer, contexto.bVerifyClientOnce = s["verificar_par"], True
+            contexto.nVerifyDepth = 0 if s["verificar_par"] else -1
+            return bool(self.n.setEncryptionContext(contexto))
+        finally:
+            for caminho in temporarios:
+                os.unlink(caminho)
+
+    def _limpar_sessao(self):
+        if self.gravando:
+            self._parar_gravacao()
+        self.parar_midia(avisar=False)
+        self.ptt_ligado = False
+        self.n.enableVoiceTransmission(False)
+        self.n.canal_agc = None
+        self.partes.clear()
+        self._zerar()
+        self.raiz_vazia()
+        self.lista_arquivos.DeleteAllItems()
+        self._titulo()
+
+    def desconectar(self, silencio=False):
+        ligado = self.n.tem(F.CLIENT_CONNECTED) or self.n.tem(F.CLIENT_CONNECTING)
+        self.reconectar_em, self.ultimo_canal = 0, None
+        if ligado:
+            self._guardar_ultimo_canal()
+        self.n.disconnect()
+        while self.n.getMessage(0).nClientEvent:
+            pass
+        self._limpar_sessao()
+        if ligado and not silencio:
+            self.avisar_evento("conexao", "Desconectado do servidor")
+
+    def _guardar_ultimo_canal(self):
+        """Lembra o canal no servidor salvo, se a opção estiver marcada nele."""
+        s = self.servidor
+        if not s or not s["ultimo_canal"] or not self.meu_canal:
+            return
+        caminho = self.n.getChannelPath(self.meu_canal)
+        senha = self.senhas.get(self.meu_canal, "")
+        for salvo in self.cfg["servidores"] + [self.cfg["ultimo_servidor"] or {}]:
+            if salvo and all(salvo[c] == s[c] for c in ("nome", "endereco", "tcp", "usuario")):
+                salvo["canal"], salvo["senha_canal"] = caminho, senha
+        self.cfg.salvar()
+
+    def _conexao_perdida(self):
+        if self.meu_canal:
+            self.ultimo_canal = (self.n.getChannelPath(self.meu_canal), self.senhas.get(self.meu_canal, ""))
+        elif self.ultimo_canal is None:
+            self.ultimo_canal = ("", "")
+        self.n.disconnect()
+        self._limpar_sessao()
+        self.avisar_evento("conexao", "Conexão com o servidor perdida", "conexao_perdida")
+        if self.cfg["reconectar"]:
+            self.reconectar_em = 5
+
+    def _comando_concluido(self, tipo, dados):
+        if tipo == "login" and self.n.conectado():
+            self._entrou_no_servidor()
+        elif tipo == "salvar":
+            self.opcao("Configuração do servidor salva")
+        elif tipo == "feito":
+            self.opcao(dados)
+        elif tipo == "mover":
+            self._moveu(dados)
+
+    def _entrou_no_servidor(self):
+        p, s = self.n.getServerProperties(), self.servidor
+        self.avisar_evento("conexao", "Conectado a %s" % p.szServerName)
+        if p.szMOTD:
+            self.registrar("Mensagem do dia: " + p.szMOTD)
+            if self.cfg["mostrar_motd"]:
+                wx.CallAfter(self._informar, "Mensagem do dia", p.szMOTD)
+        if self.np is None:
+            self.status_texto = s["status_msg"] or self.cfg["status_msg"]
+        self.status_modo = (self.status_modo & ~GENERO_MASCARA) | GENEROS[self.cfg["genero"]]
+        self.enviar_status()
+        if self.cfg["ouvir_a_mim"]:
+            self.n.doSubscribe(self.n.getMyUserID(), T.Subscription.SUBSCRIBE_VOICE)
+        conta = self.n.getMyUserAccount()
+        caminho, senha = self.ultimo_canal or (conta.szInitChannel or s["canal"], s["senha_canal"])
+        self.ultimo_canal = ("", "")
+        cid = self.n.getChannelIDFromPath(caminho) if caminho else 0
+        if cid > 0:
+            self.senhas[cid] = senha
+            self.comando(self.n.doJoinChannelByID(cid, senha), "entrar", cid)
+        elif self.cfg["entrar_raiz"]:
+            if caminho:
+                self.registrar("Não encontrei o canal %s" % caminho)
+            raiz = self.n.getRootChannelID()
+            self.comando(self.n.doJoinChannelByID(raiz, ""), "entrar", raiz)
+
+    def _erro_comando(self, codigo, original, tipo, dados):
+        if tipo == "mover":
+            self._moveu(dados, erro_texto(codigo, original))
+            return
+        if tipo == "login" and codigo == 2002:
+            self.problema(erro_texto(codigo))
+            s = self.servidor
+            usuario = D.pedir_texto(self, "Nome de usuário ou senha incorretos.\nNome de usuário:", "Entrar", s["usuario"])
+            senha = usuario is not None and D.pedir_texto(self, "Senha:", "Entrar", senha=True)
+            if usuario is None or senha is None:
+                self.desconectar()
+                return
+            s["usuario"], s["senha"] = usuario, senha
+            self.cfg["ultimo_servidor"] = dict(s)
+            if self.n.tem(F.CLIENT_CONNECTED):
+                self.comando(self.n.doLogin(s["apelido"] or self.cfg["apelido"], usuario, senha,
+                                            "%s %s" % (NOME, VERSAO)), "login")
+            else:
+                self._ligar()
+            return
+        if tipo == "entrar" and codigo == 2001:
+            self.senhas.pop(dados, None)
+            self.problema(erro_texto(codigo))
+            self.entrar(dados, perguntar=True)
+            return
+        self.problema(erro_texto(codigo, original))
+        if tipo == "login":
+            self.desconectar()
+
+    def _titulo(self):
+        partes = []
+        if self.n.conectado():
+            if self.meu_canal in self.canais and self.canais[self.meu_canal].nParentID:
+                partes.append(self.nome_canal(self.meu_canal))
+            partes.append(self.n.getServerProperties().szServerName)
+        self.SetTitle(" - ".join(partes + [NOME]))
+
+    # ---- canais e usuários
+    def _canal_mudou(self, canal):
+        c = foto(canal)
+        antigo = self.canais.get(c.nChannelID)
+        self.canais[c.nChannelID] = c
+        if antigo and antigo.szName != c.szName:
+            self._reordenar(("c", c.nChannelID))
+        self.por_item(("c", c.nChannelID))
+        for u in self.usuarios.values():      # mudou o canal, podem ter mudado os operadores
+            if u.nChannelID == c.nChannelID:
+                self.atualizar_item(("u", u.nUserID))
+        if c.nChannelID == self.meu_canal:
+            self._ajustar_ao_canal(self.n.getChannel(c.nChannelID))
+            self._titulo()
+            if c.uChannelType & T.ChannelType.CHANNEL_SOLO_TRANSMIT:
+                cabeca = canal.transmitUsersQueue[0] == self.n.getMyUserID()
+                if cabeca != self.cabeca_fila:
+                    self.n.tocar("fila_inicio" if cabeca else "fila_fim")
+                self.cabeca_fila = cabeca
+
+    def _reordenar(self, chave):
+        """Recoloca um usuário na ordem alfabética. Canais com filhos só mudam o texto."""
+        item = self.itens.get(chave)
+        if item and not self.arvore.ItemHasChildren(item) and self.arvore.GetItemParent(item).IsOk() \
+                and self.arvore.GetSelection() != item:
+            self.arvore.Delete(self.itens.pop(chave))
+
+    def _ajustar_ao_canal(self, canal):
+        self.n.canal_agc = canal.audiocfg
+        self.n.aplicar_audio()
+        self.microfone.Enable(not canal.audiocfg.bEnableAGC)
+
+    @staticmethod
+    def chave_volume(u):
+        return u.szUsername + "|" + u.szNickname
+
+    def _preparar_usuario(self, u):
+        """Inscrições padrão e volume guardado, uma vez para cada usuário que aparece."""
+        if u.nUserID in self.anunciados or u.nUserID == self.n.getMyUserID():
+            return
+        self.anunciados.add(u.nUserID)
+        tirar = u.uLocalSubscriptions & 0x1F7 & ~self.cfg["inscricoes"]
+        if tirar:
+            self.n.doUnsubscribe(u.nUserID, tirar)
+        self._aplicar_mudo(u.nUserID)
+        guardado = self.cfg["volumes_usuarios"].get(self.chave_volume(u))
+        if guardado:
+            self.n.volume_usuario(u.nUserID, guardado[0], guardado[1])
+            self.n.estereo_usuario(u.nUserID, guardado[2], guardado[3])
+        elif self.cfg["volume_midia_inicial"] != 50:
+            self.n.volume_usuario(u.nUserID, midia=self.cfg["volume_midia_inicial"])
+
+    def _usuario_mudou(self, u):
+        antigo = self.usuarios.get(u.nUserID)
+        self.usuarios[u.nUserID] = u
+        if antigo and self.nome(antigo) != self.nome(u):
+            self.registrar("%s agora se chama %s" % (self.nome(antigo), self.nome(u)))
+            self._reordenar(("u", u.nUserID))
+        if u.nChannelID:
+            self.por_item(("u", u.nUserID))
+        if antigo and u.nStatusMode & MODO == 2 != antigo.nStatusMode & MODO and u.nUserID != self.n.getMyUserID():
+            self.avisar_evento("modo_pergunta", "%s ativou o modo de pergunta" % self.nome(u), "modo_pergunta")
+
+    def _usuario_entrou(self, u):
+        self.usuarios[u.nUserID] = u
+        self._preparar_usuario(u)
+        eu = u.nUserID == self.n.getMyUserID()
+        if eu:
+            self.meu_canal = u.nChannelID
+        self.por_item(("u", u.nUserID))
+        if eu:
+            canal = self.n.getChannel(u.nChannelID)
+            self.cabeca_fila = False
+            self._ajustar_ao_canal(canal)
+            self.listar_arquivos()
+            self._titulo()
+            item = self.itens.get(("c", u.nChannelID))
+            if item:
+                self.arvore.Expand(item)
+            nome = self.nome_canal(u.nChannelID)
+            self.avisar_evento("conexao", "Entrou no canal %s" % nome)
+            if canal.szTopic:
+                self.registrar("Tópico: " + canal.szTopic)
+        elif self._anunciar(u):
+            if u.nChannelID == self.meu_canal:
+                self.avisar_evento("entrou_canal", "%s entrou no canal" % self.nome(u), "entrou_canal")
+            else:
+                self.avisar_evento("entrou_outro", "%s entrou no canal %s" % (
+                    self.nome(u), self.nome_canal(u.nChannelID)))
+        if self.gravando and self.gravando["separado"]:
+            self._gravar_usuario(u.nUserID, True)
+
+    def _usuario_saiu(self, canal, u):
+        eu = u.nUserID == self.n.getMyUserID()
+        meu = canal == self.meu_canal
+        self.tirar_item(("u", u.nUserID))
+        u.nChannelID = 0
+        self.usuarios[u.nUserID] = u
+        self.atualizar_item(("c", canal))
+        if eu:
+            if self.gravando:
+                self._parar_gravacao()
+                self.opcao("Gravação encerrada porque você saiu do canal")
+            self.meu_canal = 0
+            self._transmitir_voz(False)
+            if self.comandos_em_curso.get(self.comando_atual, (None,))[0] != "entrar":
+                self.parar_midia()       # trocar de canal não derruba a transmissão
+            self.arquivos = []
+            self._mostrar_arquivos()
+            self._titulo()
+            if self.comandos_em_curso.get(self.comando_atual, (None,))[0] != "entrar":
+                self.avisar_evento("conexao", "Saiu do canal %s" % self.nome_canal(canal))
+        elif self._anunciar(u):
+            if meu:
+                self.avisar_evento("saiu_canal", "%s saiu do canal" % self.nome(u), "saiu_canal")
+            else:
+                self.avisar_evento("saiu_outro", "%s saiu do canal %s" % (self.nome(u), self.nome_canal(canal)))
+
+    # ---- mensagens
+    def _mensagem(self, m):
+        chave = (m.nMsgType, m.nFromUserID, m.nToUserID, m.nChannelID)
+        texto = self.partes.pop(chave, "") + m.szMessage
+        if m.bMore and len(texto) < 100_000:
+            self.partes[chave] = texto
+            return
+        tipos, eu = T.TextMsgType, self.n.getMyUserID()
+        meu = m.nFromUserID == eu
+        autor = self.usuarios.get(m.nFromUserID)
+        de = self.nome(autor) if autor else m.szFromUsername or "Servidor"
+        if m.nMsgType == tipos.MSGTYPE_CHANNEL:
+            canal = self.nome_canal(m.nChannelID)
+            self.registrar("%s: %s" % (de, texto) if m.nChannelID == self.meu_canal
+                           else "%s, no canal %s: %s" % (de, canal, texto))
+            self._historico("canal", canal, de, texto)
+            if meu:
+                self.n.tocar("msg_canal_enviada")
+                self.fala.evento("msg_enviada", "Mensagem enviada")
+            else:
+                self.n.tocar("msg_canal")
+                self.fala.evento("msg_canal", "%s: %s" % (de, texto))
+        elif m.nMsgType == tipos.MSGTYPE_USER:
+            # O SDK não informa o destinatário, então com a interceptação ligada
+            # não dá para saber se a mensagem era para mim.
+            espiando = autor and autor.uLocalSubscriptions & T.Subscription.SUBSCRIBE_INTERCEPT_USER_MSG
+            if espiando and not meu:
+                self.registrar("Mensagem privada ou interceptada de %s: %s" % (de, texto))
+                return
+            self.registrar("Mensagem privada de %s: %s" % (de, texto))
+            self._historico("privada", "", de, texto)
+            self.n.tocar("msg_privada")
+            self.fala.evento("msg_privada", "Mensagem privada de %s: %s" % (de, texto))
+            if autor and not meu:
+                self._responder_sozinho(autor)
+            if autor and (self.cfg["abrir_privada"] and self.recebe("msg_privada") or m.nFromUserID in self.privadas):
+                self.janela_privada(autor, focar=False).juntar("%s: %s" % (de, texto))
+        elif m.nMsgType == tipos.MSGTYPE_BROADCAST:
+            self._historico("global", "", de, texto)
+            self.avisar_evento("msg_global", "Mensagem global de %s: %s" % (de, texto), "msg_global")
+
+    def _historico(self, tipo, canal, de, texto, para=""):
+        if self.cfg["salvar_historico"] and self.servidor:
+            try:
+                historico.gravar(self.servidor, tipo, canal, de, texto, para)
+            except OSError as erro:
+                self.cfg["salvar_historico"] = False
+                self.registrar("Não consegui guardar o histórico, então desliguei essa opção: %s" % erro)
+
+    def enviar_texto(self, texto, tipo, uid=0, canal=0):
+        return all(self.comando(self.n.doTextMessage(parte), "mensagem")
+                   for parte in partes_de_texto(texto, tipo, uid, canal))
+
+    def enviar_canal(self):
+        texto = self.campo.Value.strip()
+        if texto and self.exigir_canal() and self.enviar_texto(
+                texto, T.TextMsgType.MSGTYPE_CHANNEL, canal=self.meu_canal):
+            self.campo.Clear()
+
+    def enviar_privada(self, uid, texto):
+        if not self.exigir_conexao():
+            return False
+        if uid not in self.usuarios:
+            self.problema("Este usuário não está mais conectado")
+            return False
+        if not self.enviar_texto(texto, T.TextMsgType.MSGTYPE_USER, uid=uid):
+            return False
+        eu, para = self.cfg["apelido"], self.nome(self.usuarios[uid])
+        if uid in self.privadas:
+            self.privadas[uid].juntar("Você: " + texto)
+        self._historico("privada", "", eu, texto, para)
+        self.n.tocar("msg_privada_enviada")
+        self.fala.evento("msg_enviada", "Mensagem enviada")
+        return True
+
+    def janela_privada(self, u, focar=True):
+        j = self.privadas.get(u.nUserID)
+        if not j:
+            j = self.privadas[u.nUserID] = D.JanelaPrivada(
+                self, u.nUserID, self.nome(u), self.enviar_privada, lambda uid: self.privadas.pop(uid, None))
+            j.Show() if focar else j.ShowWithoutActivating()
+        if focar:
+            j.Raise()
+            j.campo.SetFocus()
+        return j
+
+    def ao_teclar_chat(self, e):
+        linha = self.chat.GetStringSelection()
+        if e.GetKeyCode() == ord("C") and e.ControlDown():
+            if D.copiar(linha):
+                self.fala.dizer("Copiado")
+        elif e.GetKeyCode() in (wx.WXK_RETURN, wx.WXK_NUMPAD_ENTER):
+            link = re.search(r"https?://[^\s,]+", linha)
+            if link:
+                webbrowser.open(link.group())
+            elif linha:
+                self._informar("Mensagem", linha)
+        else:
+            e.Skip()
+
+    def _informar(self, titulo, texto):
+        with D.DialogoTexto(self, titulo, texto) as d:
+            d.ShowModal()
+
+    # ---- arquivos
+    def listar_arquivos(self):
+        self.arquivos = [foto(a) for a in self.n.getChannelFiles(self.meu_canal)] if self.meu_canal else []
+        self._mostrar_arquivos()
+
+    def _mostrar_arquivos(self):
+        self.arquivos.sort(key=lambda a: a.szFileName.casefold())
+        lista = self.lista_arquivos
+        antes = lista.GetFirstSelected()
+        lista.DeleteAllItems()
+        for n, a in enumerate(self.arquivos):
+            lista.InsertItem(n, a.szFileName)
+            for coluna, valor in enumerate((tamanho_legivel(a.nFileSize), a.szUsername, a.szUploadTime), 1):
+                lista.SetItem(n, coluna, valor)
+        if self.arquivos:
+            n = max(0, min(antes, len(self.arquivos) - 1))
+            lista.Select(n)
+            lista.Focus(n)
+
+    def _arquivo_mudou(self, arquivo, novo):
+        if arquivo.nChannelID != self.meu_canal:
+            return
+        self.listar_arquivos()
+        if self.comandos_em_curso.get(self.comando_atual, (None,))[0] not in ("login", "entrar"):
+            self.avisar_evento("arquivos", "Arquivo %s %s" % (
+                arquivo.szFileName, "adicionado por " + arquivo.szUsername if novo else "removido"), "arquivos")
+
+    def _transferencia(self, t):
+        nome = t.szRemoteFileName
+        if t.nStatus == T.FileTransferStatus.FILETRANSFER_ACTIVE:
+            if t.nFileSize:
+                self.SetStatusText("%s: %d%%" % (nome, 100 * t.nTransferred // t.nFileSize))
+        elif t.nStatus == T.FileTransferStatus.FILETRANSFER_FINISHED:
+            self.avisar_evento("transferencia", "%s: %s" % (
+                nome, "baixado" if t.bInbound else "enviado"), "transferencia")
+        elif t.nStatus == T.FileTransferStatus.FILETRANSFER_ERROR:
+            self.problema("A transferência de %s falhou" % nome)
+
+    def arquivo_sel(self):
+        if not self.exigir_canal():
+            return None
+        n = self.lista_arquivos.GetFirstSelected()
+        if 0 <= n < len(self.arquivos):
+            return self.arquivos[n]
+        self.problema("Selecione um arquivo na guia Arquivos")
+        return None
+
+    # ---- mídia
+    def escolher_midia(self):
+        with wx.FileDialog(self, "Transmitir arquivo de mídia", style=wx.FD_OPEN | wx.FD_FILE_MUST_EXIST,
+                           wildcard="Mídia|*.mp3;*.wav;*.wma;*.ogg;*.opus;*.flac;*.m4a;*.aac;*.mp4;*.avi;*.wmv|"
+                                    "Todos os arquivos|*.*") as d:
+            if d.ShowModal() != wx.ID_OK:
+                return False
+            self.midia_arquivo.Value = self.cfg["midia_arquivo"] = d.GetPath()
+            return True
+
+    def tocar_midia(self):
+        caminho = self.midia_arquivo.Value.strip().strip('"')
+        if not caminho:
+            self.problema("Escolha um arquivo primeiro")
+            return
+        self.cfg["midia_arquivo"] = caminho
+        self.iniciar_midia("arquivo", caminho, os.path.basename(caminho))
+
+    def pode_transmitir(self):
+        if not self.exigir_canal():
+            return False
+        if not self.n.pode(R.USERRIGHT_TRANSMIT_MEDIAFILE_AUDIO):
+            self.problema("Você não tem permissão para transmitir mídia neste servidor")
+            return False
+        return True
+
+    def iniciar_midia(self, tipo, endereco, titulo):
+        if not self.pode_transmitir():
+            return False
+        self.parar_midia(avisar=False)
+        if not self.n.transmitir(endereco, self.midia_volume.Value):
+            logging.error("O SDK recusou transmitir %s (%s)", endereco, tipo)
+            self.problema("Não consegui transmitir %s" % titulo)
+            return False
+        self.midia = {"tipo": tipo, "titulo": titulo, "endereco": endereco,
+                      "pausado": False, "duracao": 0, "posicao": 0}
+        self.status_modo = self.status_modo & ~MIDIA_PAUSADA | TX_MIDIA
+        self.enviar_status()
+        self._mostrar_midia()
+        return True
+
+    def reproduzir_ou_pausar(self):
+        self.cmd_pausar() if self.midia else self.tocar_midia()
+
+    def parar_midia(self, avisar=True):
+        if self.midia:
+            self.n.stopStreamingMediaFileToChannel()
+        if self.ao_vivo:
+            self.ao_vivo.fechar()
+            self.ao_vivo = None
+        if self.tocador:
+            self.tocador.fechar()
+            self.tocador = None
+        if self.mic_tx is not None:
+            self.mic_tx = None
+            self._aplicar_voz()
+        if not self.midia:
+            return
+        baixada = self.midia["tipo"] == "youtube" and self.midia["endereco"]
+        self.midia = None
+        if baixada:
+            self._apagar_musica(baixada)
+        self.status_modo &= ~(TX_MIDIA | MIDIA_PAUSADA)
+        self.enviar_status()
+        self._mostrar_midia()
+        if avisar:
+            self.opcao("Transmissão encerrada")
+
+    def _midia_mudou(self, info):
+        M = T.MediaFileStatus
+        if not self.midia:
+            return
+        ao_vivo = self.midia["tipo"] in ("pc", "tocador")
+        if not ao_vivo and info.nStatus in (M.MFS_STARTED, M.MFS_PLAYING, M.MFS_PAUSED):
+            self.midia["duracao"], self.midia["posicao"] = info.uDurationMSec, info.uElapsedMSec
+        if info.nStatus == M.MFS_STARTED:
+            if not self.midia.get("anunciada"):      # avançar e voltar também gera este evento
+                self.midia["anunciada"] = True
+                self.opcao("Transmitindo %s" % self.midia["titulo"])
+        elif info.nStatus == M.MFS_ERROR:
+            logging.error("Erro do SDK durante a transmissão de %s", self.midia["endereco"])
+            self.parar_midia(avisar=False)
+            self.problema("Erro ao transmitir a mídia")
+        elif info.nStatus == M.MFS_FINISHED:
+            if ao_vivo:      # não deveria acabar; recomeça com a mesma fonte
+                self.n.transmitir(self.midia["endereco"], self.midia_volume.Value)
+                return
+            repetir, atual = self.cfg["midia_repetir"], dict(self.midia)
+            if repetir:
+                self.midia["tipo"] = "arquivo"       # para a música não ser apagada entre uma vez e outra
+            self.parar_midia(avisar=not repetir)
+            if repetir:
+                self.iniciar_midia(atual["tipo"], atual["endereco"], atual["titulo"])
+        self._mostrar_midia()
+
+    # ---- lista da transmissão
+    def _mostrar_transmissao(self):
+        """A lista só existe na tela enquanto há uma transmissão, ou uma música sendo baixada."""
+        linhas = []
+        if self.midia:
+            linhas = ["titulo", "volume", "microfone"]
+            if self.midia["tipo"] == "pc":
+                if self.midia.get("programa"):
+                    linhas += ["programa", "trocar", "atualizar"]
+            else:
+                linhas.insert(1, "tempo")
+                linhas.append("pausar")
+            linhas.append("parar")
+        if self.baixa:
+            linhas = ["baixando", "cancelar"] + linhas
+        elif self.tocador and not self.midia:
+            linhas = ["abrindo", "cancelar"]
+        if linhas and linhas != self.transmissao.linhas:
+            self.transmissao.montar(linhas)
+        aparece = bool(linhas)
+        if aparece == self.transmissao.IsShown():
+            return
+        if not aparece:
+            if self.transmissao.HasFocus():
+                self.arvore.SetFocus()
+            self.transmissao.montar([])
+        self.rotulo_transmissao.Show(aparece)
+        self.transmissao.Show(aparece)
+        self.arvore.GetParent().Layout()
+        self.arvore.GetParent().Refresh()
+
+    def _texto_microfone(self):
+        return {True: "aberto", False: "fechado"}.get(
+            self.mic_tx, "aberto por voz" if self.cfg["ativacao_voz"] else "pela tecla de falar")
+
+    def transmissao_texto(self, linha):
+        m = self.midia
+        if linha == "baixando":
+            return "Baixando: %s, %d por cento" % (self.baixa["titulo"], self.baixa["por"])
+        if linha == "abrindo":
+            return "Abrindo no tocador do YouTube: %s" % self.tocador.titulo
+        if linha == "cancelar":
+            return "Cancelar. Enter"
+        if linha == "titulo":
+            return "Transmitindo: %s" % m["titulo"]
+        if linha == "tempo":
+            return ("Tempo: %s de %s. Seta esquerda ou direita volta ou avança 10 segundos, com Control 1 minuto"
+                    % (youtube.tempo(m["posicao"] // 1000), youtube.tempo(m["duracao"] // 1000)))
+        if linha == "volume":
+            return "Volume: %d por cento. Seta esquerda diminui, seta direita aumenta" % self.midia_volume.Value
+        if linha == "microfone":
+            return "Microfone: %s. Seta esquerda fecha, seta direita abre" % self._texto_microfone()
+        if linha == "programa":
+            nome = self.programas[self.programa_escolhido][1] if self.programas else "nenhum programa aberto"
+            return "Escolher outro programa: %s. Seta esquerda ou direita escolhe" % nome
+        return {"trocar": "Trocar para o programa escolhido. Enter",
+                "atualizar": "Atualizar a lista de programas. Enter",
+                "pausar": "Continuar. Enter" if m["pausado"] else "Pausar. Enter",
+                "parar": "Parar a transmissão. Enter"}[linha]
+
+    def _responder_lista(self, texto):
+        """Atualiza a linha e fala só o valor novo, no lugar da linha inteira."""
+        self.transmissao.atualizar(tudo=True)
+        wx.CallLater(60, self.fala.dizer, texto, True)
+
+    def transmissao_ajustar(self, linha, sentido, com_control):
+        m = self.midia
+        if not m or not linha:
+            return
+        if linha == "tempo" and m["duracao"]:
+            passo = (60000 if com_control else 10000) * sentido
+            m["posicao"] = max(0, min(m["duracao"] - 1000, m["posicao"] + passo))
+            self._ir_para(m["posicao"])
+            self._mostrar_midia()
+            self._responder_lista(youtube.tempo(m["posicao"] // 1000))
+        elif linha == "volume":
+            self.midia_volume.Value = max(0, min(100, self.midia_volume.Value + 5 * sentido))
+            self.mudar_volume_midia()
+            self._responder_lista("%d por cento" % self.midia_volume.Value)
+        elif linha == "microfone":
+            self.abrir_microfone(sentido > 0)
+        elif linha == "programa" and self.programas:
+            self.programa_escolhido = (self.programa_escolhido + sentido) % len(self.programas)
+            self._responder_lista(self.programas[self.programa_escolhido][1])
+
+    def transmissao_acionar(self, linha):
+        if linha == "cancelar":
+            self.cmd_parar_transmissao()
+            return
+        if not linha or not self.midia and linha not in ("baixando", "abrindo"):
+            return
+        if linha == "parar":
+            self.parar_midia()
+        elif linha == "pausar":
+            self.cmd_pausar()
+            self.transmissao.atualizar(tudo=True)
+        elif linha == "microfone":
+            self.abrir_microfone(self.mic_tx is not True)
+        elif linha == "atualizar":
+            self.listar_programas()
+            self._responder_lista("%d programas" % len(self.programas))
+        elif linha in ("programa", "trocar"):
+            if self.programas:
+                self.transmitir_programa(*self.programas[self.programa_escolhido])
+            else:
+                self.problema("Nenhum programa aberto. Atualize a lista")
+        else:
+            self.fala.dizer(self.transmissao_texto(linha).split(". Seta")[0], True)
+
+    def abrir_microfone(self, abrir):
+        self.mic_tx = abrir
+        self._aplicar_voz()
+        self._responder_lista("Microfone aberto" if abrir else "Microfone fechado")
+
+    def listar_programas(self, pid=0):
+        antes = pid or (self.programas[self.programa_escolhido][0] if self.programas else 0)
+        self.programas = captura.programas_abertos()
+        self.programa_escolhido = next((n for n, (p, _) in enumerate(self.programas) if p == antes), 0)
+
+    # ---- áudio do computador e YouTube
+    def _em_fundo(self, funcao, ao_terminar):
+        """Roda algo demorado sem travar a janela e devolve (resultado, erro)."""
+        def rodar():
+            try:
+                resultado, erro = funcao(), ""
+            except captura.ErroCaptura as e:
+                resultado, erro = None, str(e)
+            wx.CallAfter(ao_terminar, resultado, erro)
+        threading.Thread(target=rodar, daemon=True).start()
+
+    def _transmitir_fonte(self, criar, titulo, microfone=None, pid=0):
+        if self.preparando or not self.pode_transmitir():
+            return
+        self.preparando = True
+        self.fala.dizer("Preparando")
+
+        def pronta(fonte, erro):
+            self.preparando = False
+            if erro:
+                self.problema("Não consegui capturar o som: " + erro)
+                return
+            if self.ao_vivo and self.midia and pid and self.midia.get("programa"):
+                self.ao_vivo.trocar(fonte)          # troca o programa sem parar a transmissão
+                self.midia.update(titulo=titulo, programa=pid)
+                if microfone is not None:
+                    self.mic_tx = microfone
+                    self._aplicar_voz()
+                self.transmissao.atualizar(tudo=True)
+                self.opcao("Transmitindo " + titulo)
+                return
+            vivo = captura.AoVivo(fonte)
+            if not self.iniciar_midia("pc", vivo.endereco, titulo):
+                vivo.fechar()
+                return
+            self.ao_vivo, self.midia["programa"], self.mic_tx = vivo, pid, microfone
+            self._aplicar_voz()
+            if pid:
+                self.listar_programas(pid)
+            self._mostrar_midia()
+        self._em_fundo(criar, pronta)
+
+    def cmd_pc_tudo(self, microfone):
+        self._transmitir_fonte(captura.FonteTudo, "todos os programas, menos este", microfone == "1")
+
+    def cmd_pc_programa(self):
+        if not self.pode_transmitir():
+            return
+        with D.DialogoPrograma(self) as d:
+            if d.ShowModal() != wx.ID_OK:
+                return
+            (pid, nome), microfone = d.escolhido(), d.microfone.Value
+        self.transmitir_programa(pid, nome, microfone)
+
+    def transmitir_programa(self, pid, nome, microfone=None):
+        self._transmitir_fonte(lambda: captura.FontePrograma(pid), nome, microfone, pid)
+
+    def cmd_youtube(self):
+        if not self.pode_transmitir():
+            return
+        with D.DialogoYoutube(self, self.cfg, self.fala.dizer, self.ultima_busca) as d:
+            escolheu = d.ShowModal() == wx.ID_OK
+            d.cancelar()
+            self.ultima_busca, item = d.busca.Value, d.item
+        if escolheu and item:
+            self.baixar_youtube(item)
+
+    def baixar_youtube(self, item):
+        self._cancelar_download()
+        if self.yt_recusou and self._tocar_no_tocador(item):
+            return
+        titulo = item["titulo"]
+        baixa = self.baixa = {"titulo": titulo, "por": 0, "falado": time.monotonic()}
+
+        def andou(por):
+            if self.baixa is not baixa:
+                return
+            baixa["por"] = por
+            if por < 100 and time.monotonic() - baixa["falado"] >= 8:
+                baixa["falado"] = time.monotonic()
+                self.fala.dizer("%d por cento baixado" % por)
+
+        def chegou(caminho, erro):
+            if self.baixa is not baixa:
+                return
+            self.baixando = self.baixa = None
+            if not erro and self.iniciar_midia("youtube", caminho, titulo):
+                youtube.limpar_cache(menos=caminho)
+            elif erro in (youtube.ROBO, youtube.RECUSOU) and self._tocar_no_tocador(item):
+                self.yt_recusou = True
+            elif erro:
+                self._mostrar_transmissao()
+                self.registrar("Não consegui baixar %s: %s" % (titulo, erro))
+                D.avisar(self, "Não consegui baixar %s.\n\n%s." % (titulo, erro.rstrip(".")), "YouTube")
+            else:
+                self._mostrar_transmissao()
+        self.opcao("Baixando %s" % titulo)
+        try:
+            self.baixando = youtube.baixar(item["endereco"], lambda r, e: wx.CallAfter(chegou, r, e),
+                                           lambda por: wx.CallAfter(andou, por), self.cfg)
+        except OSError as erro:
+            self.baixa = None
+            logging.exception("Não consegui abrir o yt-dlp")
+            self.problema("Não consegui abrir o buscador: %s" % erro)
+        self._mostrar_transmissao()
+
+    # ---- tocador oficial, para quando o download não é liberado
+    def _tocar_no_tocador(self, item):
+        video = tocador.VIDEO.search(item["endereco"])
+        if not video or not tocador.disponivel() or not self.pode_transmitir():
+            return False
+        self.parar_midia(avisar=False)
+        try:
+            self.tocador = tocador.Tocador(video.group(1), self, lambda: wx.CallAfter(self._tocador_fechado))
+        except Exception:
+            logging.exception("Não consegui abrir o tocador do YouTube")
+            return False
+        self.tocador.titulo, self.tocador.espera, self.tocador.avisou = item["titulo"], 0, False
+        self._mostrar_transmissao()
+        self.opcao("Abrindo %s no tocador do YouTube" % item["titulo"])
+        return True
+
+    def _tocador_fechado(self):
+        if self.midia and self.midia["tipo"] == "tocador":
+            self.parar_midia()
+        elif self.tocador:
+            self.tocador.fechar()
+            self.tocador = None
+            self._mostrar_transmissao()
+
+    def _acompanhar_tocador(self):
+        t = self.tocador
+        if not t:
+            return
+        e = t.estado
+        if e["erro"]:
+            texto = tocador.ERROS.get(int(e["erro"]), "O tocador do YouTube deu o erro %d" % e["erro"])
+            logging.error("Tocador do YouTube, erro %d: %s", e["erro"], t.titulo)
+            self._tocador_fechado()
+            self.problema(texto)
+            return
+        if not self.midia:
+            self._comecar_tocador(t, e)
+            return
+        self.midia["posicao"], self.midia["duracao"] = int(e["tempo"] * 1000), int(e["duracao"] * 1000)
+        pausado = e["estado"] == t.PAUSADO
+        if e["estado"] == t.FIM and e["duracao"]:
+            if self.cfg["midia_repetir"]:
+                t.mandar("ir", 0)
+                t.mandar("tocar")
+            else:
+                self.parar_midia()
+            return
+        if e["estado"] in (t.TOCANDO, t.PAUSADO) and pausado != self.midia["pausado"]:
+            self.midia["espera_pausa"] = self.midia.get("espera_pausa", 0) + 1
+            if self.midia["espera_pausa"] > 2:      # a pessoa pausou na própria janela do tocador
+                self._marcar_pausa(pausado)
+        else:
+            self.midia["espera_pausa"] = 0
+        self._mostrar_midia()
+
+    def _comecar_tocador(self, t, e):
+        """Espera o vídeo começar de verdade para então capturar e transmitir."""
+        t.espera += 1
+        pid = tocador.processo_do_tocador() if e["estado"] == t.TOCANDO else 0
+        if not pid:
+            if t.espera >= 20 and not t.avisou:
+                t.avisou = True
+                self.problema("O tocador do YouTube ainda não começou. Ele pode estar esperando uma resposta. "
+                              "No Alt Y, use Ir para o tocador do YouTube")
+            return
+        if self.preparando:
+            return
+        self.preparando = True
+
+        def pronta(fonte, erro):
+            self.preparando = False
+            if self.tocador is not t:          # a pessoa parou enquanto a captura abria
+                if fonte:
+                    fonte.fechar()
+                return
+            if erro:
+                self._tocador_fechado()
+                self.problema("Não consegui capturar o som: " + erro)
+                return
+            vivo = captura.AoVivo(fonte)
+            self.tocador = None                # iniciar_midia fecha o que estava aberto
+            if self.iniciar_midia("tocador", vivo.endereco, t.titulo):
+                self.tocador, self.ao_vivo = t, vivo
+            else:
+                vivo.fechar()
+                t.fechar()
+                self._mostrar_transmissao()
+        self._em_fundo(lambda: captura.FontePrograma(pid), pronta)
+
+    def cmd_ir_tocador(self):
+        if self.tocador:
+            self.tocador.ir_para()
+        else:
+            self.problema("O tocador do YouTube não está aberto")
+
+    def _ir_para(self, posicao):
+        if self.tocador:
+            self.tocador.mandar("ir", posicao / 1000)
+        else:
+            self.n.atualizar_transmissao(self.midia_volume.Value, self.midia["pausado"], posicao)
+
+    def _apagar_musica(self, caminho, tentativa=0):
+        """O SDK leva um instante para soltar o arquivo, então tenta algumas vezes."""
+        try:
+            os.remove(caminho)
+        except FileNotFoundError:
+            pass
+        except OSError:
+            if tentativa < 20:
+                wx.CallLater(500, self._apagar_musica, caminho, tentativa + 1)
+
+    def _cancelar_download(self):
+        if self.baixando:
+            self.baixando.cancelar()
+        self.baixando = self.baixa = None
+
+    def cmd_atualizar_yt(self):
+        self.fala.dizer("Atualizando o buscador do YouTube")
+        youtube.atualizar(lambda r, e: wx.CallAfter(
+            self.problema, "Não consegui atualizar o buscador" if e else "Buscador do YouTube atualizado"))
+
+    def cmd_parar_transmissao(self):
+        if self.baixa:
+            self._cancelar_download()
+            self._mostrar_transmissao()
+            self.opcao("Download cancelado")
+        elif self.midia:
+            self.parar_midia()
+        elif self.tocador:
+            self._tocador_fechado()
+            self.opcao("Tocador do YouTube fechado")
+        else:
+            self.problema("Nada está sendo transmitido")
+
+    def cmd_ir_transmissao(self):
+        if self.midia or self.baixa or self.tocador:
+            self.transmissao.SetFocus()
+        else:
+            self.problema("Nada está sendo transmitido")
+
+    def _mostrar_midia(self):
+        self.botao_midia.SetLabel("Re&produzir" if not self.midia else
+                                  "Co&ntinuar" if self.midia["pausado"] else "&Pausar")
+        if not self.midia:
+            texto, posicao = "Nenhuma mídia tocando", 0
+        elif self.midia["tipo"] == "pc":
+            texto, posicao = "Áudio do computador: " + self.midia["titulo"], 0
+        else:
+            d, p = self.midia["duracao"], self.midia["posicao"]
+            posicao = min(100, 100 * p // d) if d else 0
+            texto = "%s, %s de %s" % (self.midia["titulo"],
+                                      "%d:%02d" % divmod(p // 1000, 60), "%d:%02d" % divmod(d // 1000, 60))
+        foco = self.FindFocus()
+        if foco is not self.midia_info and self.midia_info.Value != texto:
+            self.midia_info.ChangeValue(texto)
+        if foco is not self.midia_posicao and self.midia_posicao.Value != posicao:
+            self.midia_posicao.SetValue(posicao)
+        self._mostrar_transmissao()
+
+    def mudar_posicao(self):
+        if self.midia and self.midia["duracao"]:
+            alvo = self.midia["duracao"] * self.midia_posicao.Value // 100
+            self._ir_para(alvo)
+
+    def mudar_volume_midia(self):
+        self.cfg["midia_volume"] = self.midia_volume.Value
+        if self.midia:
+            self.n.atualizar_transmissao(self.midia_volume.Value, self.midia["pausado"], IGNORAR)
+
+    # ================================================================ comandos
+    def _mudou_nivel(self, chave, controle):
+        self.cfg[chave] = controle.Value
+        if chave == "volume":
+            T._SetSoundOutputVolume(self.n._tt, para_volume(controle.Value))
+        elif chave == "microfone":
+            T._SetSoundInputGainLevel(self.n._tt, para_volume(controle.Value))
+        else:
+            T._SetVoiceActivationLevel(self.n._tt, controle.Value)
+
+    def _mostrar_nivel(self):
+        """O nível de ativação só aparece com a ativação por voz ligada, como no original."""
+        ligada = self.n.tem(F.CLIENT_SNDINPUT_VOICEACTIVATED)
+        self.rotulo_nivel.Show(ligada)
+        self.nivel.Show(ligada)
+        self.Layout()
+        self.painel_esq.Layout()
+
+    def enviar_status(self, texto=None):
+        if self.n.conectado():
+            self.n.doChangeStatus(self.status_modo, self.status_texto if texto is None else texto)
+
+    # ---- menu Cliente
+    def cmd_conectar(self):
+        if self.reconectar_em or self.n.tem(F.CLIENT_CONNECTED) or self.n.tem(F.CLIENT_CONNECTING):
+            self.desconectar()
+            return
+        with D.DialogoConectar(self, self.cfg) as d:
+            if d.ShowModal() == wx.ID_OK:
+                self.conectar(d.escolhido)
+
+    def cmd_preferencias(self):
+        som = ("sistema_som", "entrada_uid", "saida_uid", "cancelar_eco", "ganho_automatico", "reduzir_ruido")
+        antes = {k: self.cfg[k] for k in som + ("apelido", "status_msg", "genero", "atalhos")}
+        comandos = [(c[2], (c[1] + ": " + c[3] if c[1] else c[3]).replace("&", "").rstrip("."), c[4]) for c in COMANDOS]
+        with D.Preferencias(self, self.cfg, self.n, comandos) as d:
+            if d.ShowModal() != wx.ID_OK:
+                return
+        self.cfg.salvar()
+        c = self.cfg
+        if any(antes[k] != c[k] for k in som):
+            self.reiniciar_som()
+        if antes["atalhos"] != c["atalhos"]:
+            self._montar_menu()
+        if self.n.conectado():
+            if antes["apelido"] != c["apelido"] and not self.servidor["apelido"]:
+                self.comando(self.n.doChangeNickname(c["apelido"]), "apelido")
+            if antes["status_msg"] != c["status_msg"] or antes["genero"] != c["genero"]:
+                if not self.servidor["status_msg"]:
+                    self.status_texto = c["status_msg"]
+                self.status_modo = (self.status_modo & ~GENERO_MASCARA) | GENEROS[c["genero"]]
+                self.enviar_status()
+        elif antes["status_msg"] != c["status_msg"]:
+            self.status_texto = c["status_msg"]
+        if self.np is not None:
+            self.status_texto = c["np_status"]
+            self.enviar_status()
+        self._aplicar_mudos()
+        if not c["ptt_ativo"]:
+            self._transmitir_voz(False)
+        for chave in list(self.itens):
+            self.atualizar_item(chave)
+
+    def cmd_atualizar_som(self):
+        self.reiniciar_som()
+        self.opcao("Dispositivos de som atualizados. Microfone: %s. Saída: %s" % (
+            self.n.entrada.szDeviceName if self.n.entrada else "nenhum",
+            self.n.saida.szDeviceName if self.n.saida else "nenhuma"))
+
+    def _alternar_som(self, chave, nome):
+        self.cfg[chave] = not self.cfg[chave]
+        self.reiniciar_som()
+        self.opcao("%s %s" % (nome, "ligado" if self.cfg[chave] else "desligado"))
+
+    def cmd_eco(self):
+        self._alternar_som("cancelar_eco", "Cancelamento de eco")
+
+    def cmd_agc(self):
+        self._alternar_som("ganho_automatico", "Ganho automático")
+
+    def cmd_ruido(self):
+        self.cfg["reduzir_ruido"] = not self.cfg["reduzir_ruido"]
+        self.n.aplicar_audio()
+        self.opcao("Redução de ruído %s" % ("ligada" if self.cfg["reduzir_ruido"] else "desligada"))
+
+    def cmd_gravar(self):
+        if self.gravando:
+            self._parar_gravacao()
+            self.opcao("Gravação encerrada")
+            return
+        if not self.exigir_canal():
+            return
+        canal = self.n.getChannel(self.meu_canal)
+        if canal.uChannelType & T.ChannelType.CHANNEL_NO_RECORDING and not self.n.pode(R.USERRIGHT_RECORD_VOICE):
+            self.problema("Este canal não permite gravação")
+            return
+        with D.DialogoGravar(self, self.cfg) as d:
+            if d.ShowModal() != wx.ID_OK:
+                return
+            self.cfg["gravar_pasta"], self.cfg["gravar_separado"] = d.pasta.Value, bool(d.modo.Selection)
+            self.cfg["gravar_formato"] = d.FORMATOS[d.formato.Selection][0]
+        if not self.meu_canal:
+            return
+        formato = self.cfg["gravar_formato"]
+        self.gravando = {"separado": self.cfg["gravar_separado"]}
+        if self.gravando["separado"]:
+            for uid in list(self.usuarios):
+                self._gravar_usuario(uid, True)
+        else:
+            nome = datetime.now().strftime("%Y-%m-%d %H-%M-%S") + (".wav" if formato == 2 else ".mp3")
+            destino = os.path.join(self.cfg["gravar_pasta"], nome)
+            if not T._StartRecordingMuxedAudioFile(self.n._tt, byref(canal.audiocodec), destino, formato):
+                self.gravando = None
+                self.problema("Não consegui começar a gravação")
+                return
+        self.opcao("Gravando")
+
+    def _gravar_usuario(self, uid, ligar):
+        self.n.setUserMediaStorageDir(uid, self.cfg["gravar_pasta"] if ligar else "", "",
+                                      self.cfg["gravar_formato"] if ligar else 0)
+
+    def _parar_gravacao(self):
+        if self.gravando["separado"]:
+            for uid in list(self.usuarios):
+                self._gravar_usuario(uid, False)
+        else:
+            T._StopRecordingMuxedAudioFile(self.n._tt)
+        self.gravando = None
+
+    def cmd_falar_estatisticas(self):
+        if not self.exigir_conexao():
+            return
+        e = T.ClientStatistics()
+        T._GetClientStatistics(self.n._tt, byref(e))
+
+        def ping(v):
+            return "%d milissegundos" % v if v >= 0 else "ainda não medido"
+        self.fala.dizer("Ping da voz: %s. Ping dos comandos: %s. Recebido: %s. Enviado: %s" % (
+            ping(e.nUdpPingTimeMs), ping(e.nTcpPingTimeMs),
+            tamanho_legivel(e.nUdpBytesRecv), tamanho_legivel(e.nUdpBytesSent)))
+
+    def cmd_historico(self):
+        with D.DialogoHistorico(self) as d:
+            d.ShowModal()
+
+    def cmd_sair(self):
+        self.Close()
+
+    # ---- menu Eu
+    def cmd_apelido(self):
+        eu = self.usuarios.get(self.n.getMyUserID()) if self.n.conectado() else None
+        novo = D.pedir_texto(self, "Novo apelido:", "Modificar apelido", eu.szNickname if eu else self.cfg["apelido"])
+        if novo and novo.strip():
+            self.cfg["apelido"] = novo.strip()
+            self.cfg.salvar()
+            if self.n.conectado():
+                self.comando(self.n.doChangeNickname(novo.strip()), "feito", "Apelido alterado para " + novo.strip())
+
+    def cmd_status(self):
+        with D.DialogoStatus(self, self.status_modo & MODO, self.status_texto) as d:
+            if d.ShowModal() != wx.ID_OK:
+                return
+            self.status_modo = self.status_modo & ~MODO | d.modo.Selection
+            self.status_texto = d.mensagem.Value
+        self.ausente_auto = False
+        self.enviar_status()
+
+    def cmd_pergunta(self):
+        ligar = self.status_modo & MODO != 2
+        self.status_modo = self.status_modo & ~MODO | (2 if ligar else 0)
+        self.ausente_auto = False
+        self.enviar_status()
+        self.opcao("Modo de pergunta %s" % ("ligado" if ligar else "desligado"))
+
+    def cmd_ouvir_me(self):
+        ligar = self.cfg["ouvir_a_mim"] = not self.cfg["ouvir_a_mim"]
+        if self.n.conectado():
+            f = self.n.doSubscribe if ligar else self.n.doUnsubscribe
+            self.comando(f(self.n.getMyUserID(), T.Subscription.SUBSCRIBE_VOICE), "inscricao")
+        self.opcao("Ouvir a mim mesmo %s" % ("ligado" if ligar else "desligado"))
+
+    def cmd_ptt(self):
+        ligar = not self.cfg["ptt_ativo"]
+        if ligar and not self.cfg["ptt_teclas"]:
+            with D.DialogoTeclas(self) as d:
+                if d.ShowModal() != wx.ID_OK:
+                    return
+                self.cfg["ptt_teclas"] = d.teclas
+        if not ligar:
+            self._transmitir_voz(False)
+        self.cfg["ptt_ativo"], self.ptt_apertado = ligar, False
+        self.cfg.salvar()
+        self.opcao("Pressionar para falar ligado. Tecla: %s" % D.nome_teclas(self.cfg["ptt_teclas"])
+                   if ligar else "Pressionar para falar desligado")
+
+    def cmd_ativacao(self):
+        ligar = self.cfg["ativacao_voz"] = not self.cfg["ativacao_voz"]
+        if self.mic_tx is False:
+            self.mic_tx = None       # a pessoa pediu o microfone por voz de volta
+        self._aplicar_voz()
+        if ligar != self.n.tem(F.CLIENT_SNDINPUT_VOICEACTIVATED):
+            self.cfg["ativacao_voz"] = not ligar
+            self.problema("Não consegui mudar a ativação por voz")
+            return
+        self.n.tocar("voz_ligada" if ligar else "voz_desligada")
+        self._mostrar_nivel()
+        self.opcao("Ativação por voz %s" % ("ligada" if ligar else "desligada"))
+
+    # ---- não perturbe
+    def recebe(self, evento):
+        """Diz se um evento ou uma categoria passa, com o não perturbe como está agora."""
+        categoria = CATEGORIA_DO_EVENTO.get(evento, evento)
+        if categoria not in CATEGORIA_DO_EVENTO.values() and categoria not in ("voz", "midia"):
+            return True
+        return categoria in self.cfg["np_receber" if self.np is not None else "normal_receber"]
+
+    def cmd_nao_perturbe(self):
+        if self.np is None:
+            self.np = (self.status_modo & MODO, self.status_texto)
+            self.status_modo = self.status_modo & ~MODO | 1
+            self.status_texto = self.cfg["np_status"]
+            self.np_avisados.clear()
+        else:
+            modo, self.status_texto = self.np
+            self.status_modo = self.status_modo & ~MODO | modo
+            self.np = None
+        self.ausente_auto = False
+        self.enviar_status()
+        self._aplicar_mudos()
+        self.opcao("Não perturbe %s" % ("desativado" if self.np is None else "ativado"))
+
+    def _responder_sozinho(self, autor):
+        if self.np is None or not self.cfg["np_responder"] or not self.cfg["np_resposta"].strip():
+            return
+        agora = time.monotonic()
+        # uma vez a cada 10 minutos por pessoa, para dois programas não ficarem se respondendo
+        if agora - self.np_avisados.get(autor.nUserID, -1e9) < 600:
+            return
+        self.np_avisados[autor.nUserID] = agora
+        texto = self.cfg["np_resposta"].strip()
+        if self.enviar_texto(texto, T.TextMsgType.MSGTYPE_USER, uid=autor.nUserID):
+            self.registrar("Resposta automática para %s: %s" % (self.nome(autor), texto))
+            self._historico("privada", "", self.cfg["apelido"], texto, self.nome(autor))
+            if autor.nUserID in self.privadas:
+                self.privadas[autor.nUserID].juntar("Você, resposta automática: " + texto)
+
+    def _aplicar_mudo(self, uid):
+        for tipo, categoria in ((S.STREAMTYPE_VOICE, "voz"), (S.STREAMTYPE_MEDIAFILE_AUDIO, "midia")):
+            self.n.mudo_usuario(uid, tipo, (uid, tipo) in self.mudos or not self.recebe(categoria))
+
+    def _aplicar_mudos(self):
+        for uid in self.usuarios:
+            if uid != self.n.getMyUserID():
+                self._aplicar_mudo(uid)
+
+    def cmd_fala(self):
+        self.cfg["fala_ativa"] = not self.cfg["fala_ativa"]
+        self.fala.dizer("Fala dos eventos %s" % ("ligada" if self.cfg["fala_ativa"] else "desligada"))
+
+    def cmd_sons(self):
+        self.cfg["sons_ativos"] = not self.cfg["sons_ativos"]
+        self.opcao("Eventos sonoros %s" % ("ligados" if self.cfg["sons_ativos"] else "desligados"))
+
+    # ---- menu Usuários
+    def _texto_usuario(self, u):
+        modo = {0: "Disponível", 1: "Ausente", 2: "Pergunta"}.get(u.nStatusMode & MODO, "Disponível")
+        linhas = ["Apelido: " + (u.szNickname or "nenhum"), "Nome de usuário: " + (u.szUsername or "nenhum"),
+                  "Status: " + modo + (", " + u.szStatusMsg if u.szStatusMsg else ""),
+                  "Tipo: " + ("Administrador" if u.uUserType & T.UserType.USERTYPE_ADMIN else "Usuário comum")]
+        if u.nChannelID:
+            linhas.append("Canal: " + self.nome_canal(u.nChannelID))
+        if u.szIPAddress:
+            linhas.append("Endereço IP: " + u.szIPAddress)
+        v = u.uVersion
+        linhas.append("Programa: %s %d.%d.%d" % (u.szClientName, v >> 16 & 255, v >> 8 & 255, v & 255))
+        linhas.append("Número: %d" % u.nUserID)
+        e = self.n.getUserStatistics(u.nUserID)
+        total = e.nVoicePacketsRecv + e.nVoicePacketsLost
+        if total:
+            linhas.append("Pacotes de voz perdidos: %.1f%%" % (100 * e.nVoicePacketsLost / total))
+        return "\n".join(linhas)
+
+    def cmd_info_usuario(self):
+        u = self.usuario_sel()
+        if u:
+            self._informar("Informações de " + self.nome(u), self._texto_usuario(u))
+
+    def cmd_falar_usuario(self):
+        u = self.usuario_sel()
+        if u:
+            self.fala.dizer(self._texto_usuario(u).replace("\n", ". "))
+
+    def cmd_mensagens(self):
+        u = self.usuario_sel()
+        if u:
+            self.janela_privada(u)
+
+    def cmd_operador(self):
+        u = self.usuario_sel()
+        if not u or not u.nChannelID:
+            return
+        dar = not self.n.operador(u.nChannelID, u.nUserID)
+        nome, texto = self.nome(u), "%s agora é operador" if dar else "%s não é mais operador"
+        canal = self.n.getChannel(u.nChannelID)
+        if self.n.operador(u.nChannelID) or self.n.pode(R.USERRIGHT_OPERATOR_ENABLE):
+            num = self.n.doChannelOp(u.nUserID, u.nChannelID, dar)
+        else:
+            senha = D.pedir_texto(self, "Senha de operador:", "Dar ou tirar operador", canal.szOpPassword, senha=True)
+            if senha is None:
+                return
+            num = self.n.doChannelOpEx(u.nUserID, u.nChannelID, senha, dar)
+        self.comando(num, "feito", texto % nome)
+
+    def cmd_volume_usuario(self):
+        u = self.usuario_sel()
+        if not u:
+            return
+        with D.DialogoVolume(self, self.n, self.n.getUser(u.nUserID), self.nome(u)) as d:
+            d.ShowModal()
+            self._guardar_volume(u, d.valores())
+
+    def _guardar_volume(self, u, valores):
+        if valores == [50, 50, True, True]:
+            self.cfg["volumes_usuarios"].pop(self.chave_volume(u), None)
+        else:
+            self.cfg["volumes_usuarios"][self.chave_volume(u)] = valores
+
+    def cmd_volume(self, qual, passo):
+        u = self.usuario_sel()
+        if not u:
+            return
+        v = self.n.getUser(u.nUserID)
+        voz, midia = D.para_percentual(v.nVolumeVoice), D.para_percentual(v.nVolumeMediaFile)
+        novo = max(0, min(100, (voz if qual == "voz" else midia) + int(passo)))
+        voz, midia = (novo, midia) if qual == "voz" else (voz, novo)
+        self.n.volume_usuario(u.nUserID, **{qual: novo})
+        self._guardar_volume(u, [voz, midia, bool(v.stereoPlaybackVoice[0]), bool(v.stereoPlaybackVoice[1])])
+        self.fala.dizer("%s de %s, %d por cento" % ("Voz" if qual == "voz" else "Mídia", self.nome(u), novo), True)
+
+    def _mudo(self, tipo, nome):
+        u = self.usuario_sel()
+        if u:
+            self.mudos ^= {(u.nUserID, tipo)}
+            self._aplicar_mudo(u.nUserID)
+            self.atualizar_item(("u", u.nUserID))
+            self.opcao("%s de %s %s" % (nome, self.nome(u),
+                                        "sem som" if (u.nUserID, tipo) in self.mudos else "com som"))
+
+    def cmd_mudo_voz(self):
+        self._mudo(S.STREAMTYPE_VOICE, "Voz")
+
+    def cmd_mudo_midia(self):
+        self._mudo(S.STREAMTYPE_MEDIAFILE_AUDIO, "Mídia")
+
+    def cmd_inscrever(self, bit):
+        bit, u = int(bit), self.usuario_sel()
+        if not u:
+            return
+        intercepta = bit >= 0x10000
+        nome = next(n for b, n, _ in INSCRICOES + INTERCEPTAR if b == bit).replace("&", "")
+        if intercepta and not self.n.admin():
+            self.problema("Só administradores podem interceptar")
+            return
+        ligar = not u.uLocalSubscriptions & bit
+        texto = "%s%s de %s: %s" % ("Interceptar " if intercepta else "", nome, self.nome(u),
+                                    "ligado" if ligar else "desligado")
+        funcao = self.n.doSubscribe if ligar else self.n.doUnsubscribe
+        self.comando(funcao(u.nUserID, bit), "feito", texto)
+
+    # ---- quem pode transmitir na sala de aula
+    def _transmissores(self, cid):
+        """transmitUsers do canal, como {usuário: tipos}. TODOS vale para o canal inteiro."""
+        livres = {}
+        for uid, tipos in self.n.getChannel(cid).transmitUsers:
+            if not uid:
+                break
+            livres[uid] = tipos
+        return livres
+
+    def _permitir(self, cid, uid, bit, quem):
+        canal = self.n.getChannel(cid)
+        if not canal.uChannelType & T.ChannelType.CHANNEL_CLASSROOM:
+            self.problema("Este comando só vale em canal do tipo sala de aula")
+            return
+        if not self.n.operador(cid) and not self.n.pode(R.USERRIGHT_MODIFY_CHANNELS):
+            self.problema("Só o operador do canal pode fazer isso")
+            return
+        livres = self._transmissores(cid)
+        ligar = not livres.get(uid, 0) & bit
+        livres[uid] = livres.get(uid, 0) | bit if ligar else livres.get(uid, 0) & ~bit
+        lista = [(i, tipos) for i, tipos in livres.items() if tipos][:127]
+        for n in range(128):
+            canal.transmitUsers[n][0], canal.transmitUsers[n][1] = lista[n] if n < len(lista) else (0, 0)
+        nome = next(n for b, n, _ in PERMISSOES if b == bit).replace("&", "")
+        self.comando(self.n.doUpdateChannel(canal), "feito", "%s para %s: %s" % (
+            nome, quem, "permitido" if ligar else "bloqueado"))
+
+    def cmd_permitir(self, bit):
+        u = self.usuario_sel()
+        if u and u.nChannelID:
+            self._permitir(u.nChannelID, u.nUserID, int(bit), self.nome(u))
+
+    def cmd_permitir_todos(self, bit):
+        c = self.canal_sel()
+        if c:
+            self._permitir(c.nChannelID, TODOS, int(bit), "todos")
+
+    def cmd_mover_varios(self):
+        """Marca várias pessoas e leva todas para um canal só."""
+        if not self.exigir_conexao():
+            return
+        tipo, ident = self.selecionado()
+        sala = self.meu_canal or (self.usuarios[ident].nChannelID if tipo == "u" and ident in self.usuarios else 0)
+        gente = [(u.nUserID, "%s, %s" % (self.nome(u), self.nome_canal(u.nChannelID) if u.nChannelID
+                                         else "fora dos canais"), u.nChannelID) for u in self._por_nome()]
+        canais = sorted(((cid, self._caminho(cid)) for cid in self.canais), key=lambda i: i[1].casefold())
+        with D.DialogoMover(self, gente, canais, sala, self.nome_canal(sala) if sala else "",
+                            ident if tipo == "u" else 0, ident if tipo == "c" else self.meu_canal,
+                            self.fala.dizer) as d:
+            if d.ShowModal() != wx.ID_OK:
+                return
+            marcados, destino = d.marcados(), d.canal()
+        vao = [uid for uid in marcados if uid in self.usuarios and self.usuarios[uid].nChannelID != destino]
+        if destino not in self.canais:
+            self.problema("Este canal não existe mais")
+        elif not vao:
+            self.problema("Quem você marcou já está neste canal")
+        else:
+            lote = {"faltam": len(vao), "foram": 0, "erros": set(), "destino": self.nome_canal(destino)}
+            for uid in vao:
+                self.comando(self.n.doMoveUser(uid, destino), "mover", lote)
+
+    def _moveu(self, lote, erro=""):
+        """Junta as respostas do servidor em um aviso só."""
+        lote["faltam"] -= 1
+        if erro:
+            lote["erros"].add(erro)
+        else:
+            lote["foram"] += 1
+        if lote["faltam"]:
+            return
+        n = lote["foram"]
+        texto = "%d usuário%s para %s" % (n, " movido" if n == 1 else "s movidos", lote["destino"])
+        if lote["erros"]:
+            self.problema("%s. Nem todos foram: %s" % (texto, ". ".join(sorted(lote["erros"]))))
+        else:
+            self.opcao(texto)
+
+    def _caminho(self, cid):
+        """O caminho do canal sem as barras das pontas. O principal aparece pelo nome."""
+        return self.n.getChannelPath(cid).strip("/") or self.nome_canal(cid)
+
+    def _por_nome(self):
+        return sorted(self.usuarios.values(), key=lambda u: self.nome(u).casefold())
+
+    def _expulsar(self, do_canal, banir):
+        u = self.usuario_sel()
+        if not u:
+            return
+        canal = u.nChannelID if do_canal else 0
+        if do_canal and not canal:
+            self.problema("Este usuário não está em um canal")
+            return
+        nome = self.nome(u)
+        if not D.confirmar(self, "%s %s do %s?" % ("Banir" if banir else "Chutar", nome,
+                                                   "canal" if do_canal else "servidor")):
+            return
+        if banir:      # o banimento vai primeiro, enquanto o usuário ainda está lá
+            self.comando(self.n.doBanUser(u.nUserID, canal), "banir")
+        self.comando(self.n.doKickUser(u.nUserID, canal), "feito",
+                     "%s foi %s" % (nome, "banido" if banir else "chutado"))
+
+    def cmd_expulsar_canal(self):
+        self._expulsar(True, False)
+
+    def cmd_banir_canal(self):
+        self._expulsar(True, True)
+
+    def cmd_expulsar_servidor(self):
+        self._expulsar(False, False)
+
+    def cmd_banir_servidor(self):
+        self._expulsar(False, True)
+
+    def cmd_mover(self):
+        u = self.usuario_sel()
+        if not u:
+            return
+        itens = sorted(((cid, self._caminho(cid)) for cid in self.canais if cid != u.nChannelID),
+                       key=lambda i: i[1].casefold())
+        with D.DialogoEscolha(self, "Mover " + self.nome(u), "&Canal de destino:", itens) as d:
+            destino = d.escolher()
+        if destino:
+            self.comando(self.n.doMoveUser(u.nUserID, destino), "feito", "%s foi movido" % self.nome(u))
+
+    def cmd_mudo_todos(self):
+        mudo = not self.n.tem(F.CLIENT_SNDOUTPUT_MUTE)
+        if not mudo:
+            T._SetSoundOutputMute(self.n._tt, False)
+        self.n.tocar("mudo_ligado" if mudo else "mudo_desligado")
+        if mudo:
+            T._SetSoundOutputMute(self.n._tt, True)
+        self.opcao("Mudo para todos %s" % ("ligado" if mudo else "desligado"))
+
+    # ---- menu Canais
+    def entrar(self, cid, perguntar=False):
+        c = self.canais.get(cid)
+        if not c:
+            return
+        senha = self.senhas.get(cid, "")
+        if perguntar or (c.bPassword and not senha and not self.n.admin()):
+            senha = D.pedir_texto(self, "Senha do canal %s:" % self.nome_canal(cid), "Entrar no canal", senha=True)
+            if senha is None:
+                return
+        self.senhas[cid] = senha
+        self.comando(self.n.doJoinChannelByID(cid, senha), "entrar", cid)
+
+    def cmd_entrar_canal(self):
+        c = self.canal_sel()
+        if c:
+            self.entrar(c.nChannelID)
+
+    def cmd_sair_canal(self):
+        if self.exigir_canal():
+            self.comando(self.n.doLeaveChannel(), "sair")
+
+    def cmd_info_canal(self):
+        c = self.canal_sel()
+        if c:
+            texto = D.texto_canal(self.n.getChannel(c.nChannelID), self.n.getChannelPath(c.nChannelID),
+                                  sum(u.nChannelID == c.nChannelID for u in self.usuarios.values()))
+            self._informar("Informações do canal", texto)
+
+    def cmd_falar_canal(self):
+        c = self.canal_sel()
+        if c:
+            self.fala.dizer(D.texto_canal(
+                self.n.getChannel(c.nChannelID), self.n.getChannelPath(c.nChannelID),
+                sum(u.nChannelID == c.nChannelID for u in self.usuarios.values())).replace("\n", ". "))
+
+    def cmd_estado_canal(self):
+        if not self.exigir_canal():
+            return
+        gente = [u for u in self.usuarios.values() if u.nChannelID == self.meu_canal]
+        falando = [self.nome(u) for u in gente if u.uUserState & T.UserState.USERSTATE_VOICE]
+        midia = [self.nome(u) for u in gente if u.nStatusMode & TX_MIDIA]
+        texto = "Canal %s, %d usuário%s" % (self.nome_canal(self.meu_canal), len(gente), "" if len(gente) == 1 else "s")
+        texto += ". Falando: " + ", ".join(falando) if falando else ". Ninguém falando"
+        if midia:
+            texto += ". Transmitindo mídia: " + ", ".join(midia)
+        self.fala.dizer(texto)
+
+    def cmd_endereco_tt(self):
+        c = self.canal_sel()
+        if c and D.copiar(ttfile.gerar_endereco(self.servidor, self.n.getChannelPath(c.nChannelID))):
+            self.opcao("Endereço copiado, sem nenhuma senha")
+
+    def cmd_criar_canal(self):
+        c = self.canal_sel()
+        if not c:
+            return
+        novo = T.Channel()
+        novo.nParentID, novo.nMaxUsers = c.nChannelID, self.n.getServerProperties().nMaxUsers or 100
+        with D.DialogoCanal(self, novo, True) as d:
+            if d.ShowModal() != wx.ID_OK:
+                return
+            entrar = d.entrar.Value
+        self.comando(self.n.doJoinChannel(novo) if entrar else self.n.doMakeChannel(novo),
+                     "feito", "Canal %s criado" % novo.szName)
+
+    def cmd_atualizar_canal(self):
+        c = self.canal_sel()
+        if not c:
+            return
+        canal = self.n.getChannel(c.nChannelID)
+        with D.DialogoCanal(self, canal, False) as d:
+            if d.ShowModal() == wx.ID_OK:
+                self.comando(self.n.doUpdateChannel(canal), "feito", "Canal atualizado")
+
+    def cmd_excluir_canal(self):
+        c = self.canal_sel()
+        if c and D.confirmar(self, "Excluir o canal %s, com seus subcanais e arquivos?" % self.nome_canal(c.nChannelID)):
+            self.comando(self.n.doRemoveChannel(c.nChannelID), "feito", "Canal excluído")
+
+    def cmd_transmitir(self):
+        if self.pode_transmitir() and self.escolher_midia():
+            self.tocar_midia()
+
+    def cmd_pausar(self):
+        if not self.midia:
+            self.problema("Nenhuma mídia está sendo transmitida")
+            return
+        if self.midia["tipo"] == "pc":
+            self.problema("O áudio do computador é ao vivo, não dá para pausar. Você pode parar a transmissão")
+            return
+        pausado = not self.midia["pausado"]
+        if self.tocador:
+            self.tocador.mandar("pausar" if pausado else "tocar")
+        else:
+            self.n.atualizar_transmissao(self.midia_volume.Value, pausado)
+        self._marcar_pausa(pausado)
+
+    def _marcar_pausa(self, pausado):
+        self.midia["pausado"], self.midia["espera_pausa"] = pausado, 0
+        self.status_modo = self.status_modo & ~(TX_MIDIA | MIDIA_PAUSADA) | (MIDIA_PAUSADA if pausado else TX_MIDIA)
+        self.enviar_status()
+        self._mostrar_midia()
+        self.opcao("Mídia pausada" if pausado else "Mídia retomada")
+
+    def cmd_enviar_arquivo(self):
+        if not self.exigir_canal():
+            return
+        with wx.FileDialog(self, "Enviar arquivos ao canal",
+                           style=wx.FD_OPEN | wx.FD_FILE_MUST_EXIST | wx.FD_MULTIPLE) as d:
+            if d.ShowModal() != wx.ID_OK:
+                return
+            for caminho in d.GetPaths():
+                self.comando(self.n.doSendFile(self.meu_canal, caminho), "arquivo")
+
+    def cmd_baixar_arquivo(self):
+        a = self.arquivo_sel()
+        if not a:
+            return
+        # o nome vem do servidor: só a última parte, sem caracteres inválidos
+        nome = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", a.szFileName)
+        with wx.FileDialog(self, "Salvar arquivo", defaultFile=nome,
+                           style=wx.FD_SAVE | wx.FD_OVERWRITE_PROMPT) as d:
+            if d.ShowModal() == wx.ID_OK:
+                self.comando(self.n.doRecvFile(a.nChannelID, a.nFileID, d.GetPath()), "arquivo")
+
+    def cmd_excluir_arquivo(self):
+        a = self.arquivo_sel()
+        if a and D.confirmar(self, "Excluir o arquivo %s do servidor?" % a.szFileName):
+            self.comando(self.n.doDeleteFile(a.nChannelID, a.nFileID), "arquivo")
+
+    # ---- menu Servidor
+    def _linha_online(self, u):
+        status = {1: "ausente", 2: "pergunta"}.get(u.nStatusMode & MODO, "disponível")
+        if u.szStatusMsg:
+            status += ", " + u.szStatusMsg
+        return "Usuário: %s; Conta: %s; Status: %s" % (
+            u.szNickname or "sem apelido", u.szUsername or "sem conta", status)
+
+    def cmd_online(self):
+        uid, comando = 0, "abrir"
+        while comando and self.exigir_conexao():
+            with D.DialogoOnline(self, lambda: [(u.nUserID, self._linha_online(u)) for u in self._por_nome()],
+                                 self.opcoes_usuario, uid) as d:
+                d.ShowModal()
+                uid, comando = d.uid, d.comando
+            if not comando:
+                break
+            self.alvo = uid
+            try:
+                self.executar(comando)
+            finally:
+                self.alvo = 0
+            if comando == "mensagens":       # a conversa abriu; a lista ficaria na frente dela
+                break
+
+    def cmd_global(self):
+        if not self.exigir_conexao():
+            return
+        texto = D.pedir_texto(self, "Mensagem para todos os usuários do servidor:", "Mensagem global", linhas=True)
+        if texto and texto.strip():
+            self.enviar_texto(texto.strip(), T.TextMsgType.MSGTYPE_BROADCAST)
+
+    def cmd_propriedades(self):
+        if not self.exigir_conexao():
+            return
+        p, editar = self.n.getServerProperties(), self.n.pode(R.USERRIGHT_UPDATE_SERVERPROPERTIES)
+        with D.DialogoPropriedades(self, p, editar) as d:
+            if d.ShowModal() != wx.ID_OK or not editar:
+                return
+            p.szServerName, p.szMOTDRaw = d.nome.Value[:511], d.motd.Value[:511]
+            p.nMaxUsers, p.nMaxLoginAttempts = d.maximo.Value, d.tentativas.Value
+            p.nMaxLoginsPerIPAddress, p.bAutoSave = d.por_ip.Value, d.auto.Value
+        self.comando(self.n.doUpdateServer(p), "feito", "Propriedades do servidor alteradas")
+
+    def cmd_salvar_servidor(self):
+        if self.exigir_conexao():
+            self.comando(self.n.doSaveConfig(), "salvar")
+
+    def cmd_estatisticas(self):
+        if self.exigir_conexao():
+            self.comando(self.n.doQueryServerStats(), "estatisticas")
+
+    def _mostrar_estatisticas(self, e):
+        horas, resto = divmod(e.nUptimeMSec // 1000, 3600)
+        self._informar("Estatísticas do servidor", "\n".join((
+            "Tempo ligado: %d horas e %d minutos" % (horas, resto // 60),
+            "Usuários atendidos: %d" % e.nUsersServed, "Pico de usuários: %d" % e.nUsersPeak,
+            "Total enviado: " + tamanho_legivel(e.nTotalBytesTX), "Total recebido: " + tamanho_legivel(e.nTotalBytesRX),
+            "Voz enviada: " + tamanho_legivel(e.nVoiceBytesTX), "Voz recebida: " + tamanho_legivel(e.nVoiceBytesRX))))
+
+    # ---- menu Ajuda
+    def cmd_ajuda(self):
+        caminho = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "LEIA-ME.txt")
+        try:
+            with open(caminho, encoding="utf-8-sig") as f:
+                self._informar("Manual", f.read())
+        except OSError:
+            self.problema("Não encontrei o arquivo LEIA-ME.txt")
+
+    def cmd_sobre(self):
+        self._informar("Sobre", "%s %s\nCliente alternativo para servidores TeamTalk.\n"
+                       "Usa o TeamTalk 5 SDK, versão %s, copyright BearWare.dk.\n"
+                       "Este programa não é feito nem apoiado pela BearWare.dk." % (NOME, VERSAO, T.getVersion()))
+
+    # ================================================================ atualização
+    def _oferecer_novidades(self):
+        if self.cfg["versao_vista"] == VERSAO:
+            return
+        primeira = self.cfg.nova and not self.cfg["versao_vista"]
+        self.cfg["versao_vista"] = VERSAO
+        if not primeira:                       # quem acabou de instalar não tem o que comparar
+            agora = D.escolher_sim(self, "O %s foi atualizado para a versão %s. Quer ver as novidades agora?"
+                                   % (NOME, VERSAO), "Novidades", "Ver &agora", "Mais &tarde")
+            self.cfg["novidades_pendentes"] = not agora
+            self._montar_menu()
+            if agora:
+                self.cmd_novidades_ajuda()
+        self.cfg.salvar()
+
+    def cmd_novidades(self):
+        self.cmd_novidades_ajuda()
+        self.cfg["novidades_pendentes"] = False
+        self.cfg.salvar()
+        wx.CallAfter(self._montar_menu)
+
+    def cmd_novidades_ajuda(self):
+        self._informar("Novidades", atualizador.novidades())
+
+    def cmd_procurar_atualizacao(self):
+        if self.pronta:
+            self._oferecer_reinicio(True)
+        elif self.atualizando:
+            self.problema("A atualização já está sendo baixada")
+        else:
+            self.fala.dizer("Procurando atualizações")
+            self.atualizar_programa(True)
+
+    def atualizar_programa(self, pedida=False):
+        """Procura e baixa em outra linha de execução. Sozinha, só fala quando há novidade."""
+        if self.atualizando or self.pronta:
+            return
+        self.atualizando = True
+
+        def rodar():
+            versao, erro = "", ""
+            try:
+                novo = atualizador.procurar()
+                if novo:
+                    versao = novo["versao"]
+                    wx.CallAfter(self.opcao, "Baixando a versão %s do %s" % (versao, NOME))
+                    atualizador.instalar(novo)
+            except atualizador.ErroAtualizacao as e:
+                erro = str(e)
+            except Exception as e:
+                logging.exception("Falha ao atualizar")
+                erro = "Erro inesperado: %s" % e
+            wx.CallAfter(terminou, versao, erro)
+
+        def terminou(versao, erro):
+            self.atualizando = False
+            if erro:
+                logging.error("Atualização: %s", erro)
+                if pedida or versao:
+                    self.problema("Não consegui atualizar. " + erro)
+            elif versao:
+                self.pronta = versao
+                self._oferecer_reinicio(pedida)
+            elif pedida:
+                D.avisar(self, "Você já tem a versão mais nova, a %s." % VERSAO)
+        threading.Thread(target=rodar, daemon=True).start()
+
+    def _oferecer_reinicio(self, pedida=False):
+        """Pergunta uma vez só, e nunca no meio de uma fala, transmissão ou janela aberta."""
+        if not pedida and (self.pronta == self.cfg.get("_oferecida") or self.midia or self.gravando or
+                           self.tocador or self.baixa or self.ptt_ligado or not self.IsEnabled() or
+                           not self.IsActive()):
+            return
+        self.cfg["_oferecida"] = self.pronta
+        if D.escolher_sim(self, "A versão %s já foi baixada. Reiniciar o %s agora para usar? Se preferir, "
+                          "ela entra sozinha na próxima vez que você abrir." % (self.pronta, NOME),
+                          "Atualização pronta", "&Reiniciar agora", "&Depois"):
+            self.reiniciar = True
+            self.Close(True)
+
+    # ================================================================ saída
+    def ao_fechar(self, e):
+        if e.CanVeto() and self.cfg["confirmar_saida"] and not D.confirmar(self, "Sair do %s?" % NOME):
+            e.Veto()
+            return
+        self.rapido.Stop()
+        self.lento.Stop()
+        self._cancelar_download()
+        self.desconectar(silencio=True)
+        try:
+            self.cfg.salvar()
+        except OSError as erro:
+            D.avisar(self, "Não consegui salvar as configurações: %s" % erro)
+        self.n.closeTeamTalk()
+        if self.tocador:
+            self.tocador.fechar()
+        youtube.limpar_cache()
+        if self.reiniciar:
+            os.startfile(os.path.join(pastas.BASE, "Javes_Omega.exe"))
+        self.Destroy()

@@ -1,0 +1,21 @@
+JAVES_ÔMEGA 1.0.0
+
+O programa que se chamava Prosa agora é o Javes_Ômega.
+
+YOUTUBE
+Quando o YouTube pede confirmação de robô e não libera o download, a música toca pelo tocador oficial dele, dentro do programa. Não precisa de conta, de Firefox nem de arquivo de cookies.
+A música baixada é apagada do computador quando acaba ou quando você para.
+A lista da transmissão aparece desde o começo, com a porcentagem do download.
+
+ATUALIZAÇÕES
+O programa percebe sozinho quando sai uma versão nova, baixa e pergunta se você quer reiniciar. Depois de atualizar, você escolhe se quer ver as novidades agora ou mais tarde. Se escolher mais tarde, elas ficam no menu Cliente.
+
+INSTALADOR
+O mesmo instalador instala o programa ou cria uma cópia portátil, para usar em um pendrive.
+
+USUÁRIOS
+Control Shift U mostra apelido, conta e status de todos. A tecla Aplicações abre as opções da pessoa.
+Control Alt X move várias pessoas de uma vez.
+
+VOLUMES
+Em todos os controles, seta para baixo diminui e seta para cima aumenta.

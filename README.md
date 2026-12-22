@@ -1,0 +1,23 @@
+# Javes_Ômega
+
+Cliente para servidores TeamTalk, para Windows de 64 bits, feito para uso com leitor de tela.
+
+Baixe o instalador em [Releases](../../releases/latest). Ele instala o programa ou cria uma cópia portátil. O manual está em [app/LEIA-ME.txt](app/LEIA-ME.txt).
+
+O SDK e os sons do TeamTalk são da BearWare.dk e não estão neste repositório nem no instalador. Para distribuir um programa que usa o SDK é preciso uma licença: contact@bearware.dk.
+
+## Código
+
+- `app/Javes_Omega.pyw` abre o programa.
+- `app/javes/principal.py`: janela, menus e eventos. `dialogos.py`: diálogos e preferências. `nucleo.py`: som e ligação com o SDK.
+- `app/javes/youtube.py` baixa a música, e `tocador.py` abre o tocador oficial quando o download é recusado.
+- `app/javes/captura.py` captura o áudio do computador.
+- `app/javes/atualizador.py` e `ferramentas/iniciador.c` cuidam das atualizações.
+
+## Lançar uma versão
+
+1. Mude `VERSAO` em `app/javes/__init__.py` e escreva `app/NOVIDADES.txt`.
+2. Rode `ferramentas/montar.py`. Precisa de Linux com NSIS e MinGW-w64.
+3. Crie no GitHub o lançamento `vX.Y.Z` com o instalador, o `programa.zip`, o `atualizacao.json` e, se for novo, o `apoio-N.zip`.
+
+Os programas abertos percebem o lançamento em até três horas, ou na próxima abertura.
