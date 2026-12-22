@@ -73,7 +73,10 @@ t.janela.web.AddUserScript("""(function () {
     var v = document.querySelector("video"), p = document.querySelector("#movie_player");
     window.chrome.webview.postMessage("espia pagina " + location.href + " | " + document.title + " | video "
       + (v ? [v.readyState, v.paused, v.muted, v.networkState, v.error && v.error.message].join(",") : "nenhum")
-      + " | classes " + (p ? p.className : "") + " | texto " + (p ? p.innerText.slice(0, 600) : document.body.innerText.slice(0, 600)));
+      + " | classes " + (p ? p.className : "") + " | erros " + Array.from(document.querySelectorAll("[id*=error], [class*=error], yt-playability-error-supported-renderers"))
+        .filter(function (n) { return n.offsetParent && n.innerText; })
+        .slice(0, 6).map(function (n) { return n.tagName + "#" + n.id + "." + n.className + "=" + n.innerText.slice(0, 200); }).join(" ;; ")
+      + " | texto " + document.body.innerText.slice(0, 500));
   }, 12000);
 })();""")
 t.ir_ao_site()
