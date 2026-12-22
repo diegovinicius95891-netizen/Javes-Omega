@@ -56,6 +56,8 @@ def _explicar(saida):
         return ROBO
     if "could not find firefox cookies" in saida.lower():
         return "Não encontrei o login do Firefox. Entre no YouTube pelo Firefox, ou mude em Preferências, guia YouTube"
+    if "DRM protected" in saida:
+        return "Esta música é protegida e não pode ser tocada aqui. Tente outro resultado da busca"
     if "confirm your age" in saida:
         return "Este vídeo tem restrição de idade, e o YouTube exige uma conta"
     if "getaddrinfo" in saida or "timed out" in saida or "Unable to connect" in saida or \
