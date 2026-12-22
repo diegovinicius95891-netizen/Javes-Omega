@@ -6,6 +6,10 @@ jeito que o de qualquer outro programa aberto.
 
 A página e o programa conversam por um endereço local: a cada instante ela conta como está
 e recebe o que fazer.
+
+Quando o dono do vídeo não permite o tocador fora do YouTube, a mesma janela abre a página
+normal do vídeo em youtube.com, como um navegador. Aí a conversa é pelo canal de mensagens
+do WebView2.
 """
 import collections
 import ctypes
@@ -14,7 +18,6 @@ import os
 import re
 import secrets
 import threading
-import time
 from ctypes import wintypes
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -23,8 +26,31 @@ import wx
 VIDEO = re.compile(r"(?:[?&]v=|youtu\.be/|/shorts/|/embed/|/live/)([\w-]{11})(?![\w-])")
 ERROS = {2: "O endereço do vídeo não é válido", 5: "O tocador do YouTube não conseguiu tocar este vídeo",
          100: "Este vídeo não existe mais ou é particular",
-         101: "O dono deste vídeo não deixa tocar fora do site do YouTube. Tente outro resultado",
-         150: "O dono deste vídeo não deixa tocar fora do site do YouTube. Tente outro resultado"}
+         101: "O dono deste vídeo só deixa tocar no site do YouTube",
+         150: "O dono deste vídeo só deixa tocar no site do YouTube"}
+SEM_SAIDA = (2, 100)                     # erros que a página do vídeo também daria
+SITE = r"""(function () {
+  if (window.top !== window || !/(^|\.)youtube\.com$/.test(location.hostname)) return;
+  function video() { return document.querySelector("#movie_player video") || document.querySelector("video"); }
+  window.chrome.webview.addEventListener("message", function (e) {
+    var v = video(), o;
+    try { o = JSON.parse(e.data); } catch (x) { return; }
+    if (!v) return;
+    if (o[0] === "pausar") v.pause();
+    if (o[0] === "tocar") v.play();
+    if (o[0] === "ir") v.currentTime = o[1];
+  });
+  setInterval(function () {
+    var v = video(), p = document.querySelector("#movie_player"), estado = -1;
+    var anuncio = !!(p && p.classList.contains("ad-showing"));
+    if (v && v.readyState > 1) estado = v.ended && !anuncio ? 0 : v.paused ? 2 : 1;
+    var r = document.querySelector(".ytp-error-content-wrap-reason, yt-player-error-message-renderer #reason");
+    window.chrome.webview.postMessage(JSON.stringify({
+      video: new URLSearchParams(location.search).get("v") || "", estado: estado, anuncio: anuncio,
+      tempo: v && !anuncio ? v.currentTime || 0 : 0, duracao: v && !anuncio && isFinite(v.duration) ? v.duration : 0,
+      recado: r && r.offsetParent ? r.innerText.slice(0, 300) : ""}));
+  }, 300);
+})();"""
 PAGINA = """<!doctype html><html lang="pt-BR"><meta charset="utf-8"><title>Tocador do YouTube</title>
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <style>html,body{margin:0;height:100%%;background:#000}#v{width:100%%;height:100%%}</style><div id="v"></div>
@@ -91,7 +117,7 @@ def disponivel():
 
 
 class _Janela(wx.Frame):
-    def __init__(self, pai, endereco, ao_fechar):
+    def __init__(self, pai, endereco, ao_fechar, ao_contar):
         import wx.html2 as web
         # sem isto o Edge espera um clique na página para começar
         os.environ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = "--autoplay-policy=no-user-gesture-required"
@@ -99,10 +125,23 @@ class _Janela(wx.Frame):
                          style=wx.CAPTION | wx.CLOSE_BOX | wx.RESIZE_BORDER | wx.FRAME_NO_TASKBAR
                          | wx.FRAME_FLOAT_ON_PARENT)
         self.web = web.WebView.New(self, url=endereco, backend=web.WebViewBackendEdge)
+        self.web.AddScriptMessageHandler("javes")
+        self.web.AddUserScript(SITE)
+        self.web.Bind(web.EVT_WEBVIEW_SCRIPT_MESSAGE_RECEIVED, lambda e: ao_contar(e.GetString()))
+        self.web.Bind(web.EVT_WEBVIEW_NEWWINDOW, lambda e: None)      # nada abre outra janela
         self.Bind(wx.EVT_CLOSE, lambda e: ao_fechar())
         tela = wx.GetClientDisplayRect()
         self.SetPosition((tela.Right - 490, tela.Bottom - 340))
         self.ShowWithoutActivating()
+
+    def abrir(self, endereco):
+        self.web.LoadURL(endereco)
+
+    def mandar(self, texto):
+        """ICoreWebView2::PostWebMessageAsString. O RunScript do wx usa eval, que o YouTube bloqueia."""
+        objeto = ctypes.c_void_p(int(self.web.GetNativeBackend()))
+        tabela = ctypes.cast(objeto, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p)))[0]
+        ctypes.WINFUNCTYPE(ctypes.c_int32, ctypes.c_void_p, ctypes.c_wchar_p)(tabela[33])(objeto, texto)
 
 
 class Tocador:
@@ -110,8 +149,8 @@ class Tocador:
     TOCANDO, PAUSADO, FIM = 1, 2, 0
 
     def __init__(self, video, pai=None, ao_fechar=None):
-        self.estado = {"estado": -2, "tempo": 0, "duracao": 0, "erro": 0}
-        self.noticia = 0                 # quando a página falou pela última vez
+        self.video, self.no_site, self.recado = video, False, ""
+        self.estado = self._novo()
         self._ordens = collections.deque()
         caminho, dono = "/" + secrets.token_hex(16), self
         pagina = (PAGINA % {"video": json.dumps(video)}).encode("utf-8")
@@ -140,8 +179,8 @@ class Tocador:
                     return
                 try:
                     d = json.loads(self.rfile.read(min(4096, int(self.headers["Content-Length"]))))
-                    dono.estado = {c: float(d[c] or 0) for c in ("estado", "tempo", "duracao", "erro")}
-                    dono.noticia = time.monotonic()
+                    if not dono.no_site:
+                        dono.estado = {c: float(d[c] or 0) for c in ("estado", "tempo", "duracao", "erro")}
                 except (ValueError, KeyError, TypeError):
                     pass
                 ordens = []
@@ -160,10 +199,40 @@ class Tocador:
             raise
 
     def _abrir(self, pai, ao_fechar):
-        return _Janela(pai, self.endereco, ao_fechar)
+        return _Janela(pai, self.endereco, ao_fechar, self.contou)
+
+    @staticmethod
+    def _novo():
+        return {"estado": -2, "tempo": 0, "duracao": 0, "erro": 0}
+
+    def ir_ao_site(self):
+        """Troca o tocador incorporado pela página do vídeo em youtube.com."""
+        self.no_site, self.estado = True, self._novo()
+        self.janela.abrir("https://www.youtube.com/watch?v=" + self.video)
+
+    def contou(self, texto):
+        """O que a página do YouTube informou. Outro vídeo na tela quer dizer que este acabou."""
+        try:
+            d = json.loads(texto)
+            d = json.loads(d) if isinstance(d, str) else d
+            if not self.no_site or not isinstance(d, dict):
+                return
+            if d["video"] and d["video"] != self.video:
+                self.estado = {**self.estado, "estado": self.FIM, "duracao": self.estado["duracao"] or 1}
+                return
+            self.recado = str(d["recado"])
+            novo = {"estado": float(d["estado"]), "erro": 0}
+            if not d["anuncio"]:                 # durante um anúncio, o tempo da música fica parado
+                novo.update(tempo=float(d["tempo"]), duracao=float(d["duracao"]))
+            self.estado = {**self.estado, **novo}
+        except (ValueError, KeyError, TypeError):
+            pass
 
     def mandar(self, *ordem):
-        self._ordens.append(ordem)
+        if self.no_site:
+            self.janela.mandar(json.dumps(ordem))
+        else:
+            self._ordens.append(ordem)
 
     def ir_para(self):
         self.janela.Raise()

@@ -2,15 +2,16 @@
 """Monta tudo o que vai para um lançamento no GitHub, no Linux.
 
     montar.py --python PASTA_DO_PYTHON_WINDOWS --rodas PASTA_DOS_PACOTES [--saida saida]
+    montar.py --anterior ARQUIVO_ATUALIZACAO_JSON --apoio-zip APOIO_N_ZIP [--saida saida]
 
 Gera em saida/:
   Javes_Omega-X.Y.Z-instalador.exe   instala ou cria a cópia portátil
   Javes_Omega-X.Y.Z-programa.zip     o que quem já tem o programa baixa
-  apoio-N.zip                        Python e bibliotecas; só quando N muda em apoio.json
+  apoio-N.zip                        Python e bibliotecas; só na primeira forma
   atualizacao.json                   o que o programa lê para saber que há versão nova
 
-Para uma versão nova: mude VERSAO em app/javes/__init__.py e escreva app/NOVIDADES.txt.
-Para trocar o conjunto de apoio: aumente "numero" e deixe "url" vazio em apoio.json.
+A segunda forma aproveita o conjunto de apoio de um lançamento anterior. Quem escolhe
+entre as duas é a automação em .github/workflows/lancar.yml.
 O SDK e os sons do TeamTalk nunca entram: veja o LEIA-ME.
 """
 import argparse
@@ -79,6 +80,8 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--python")
     p.add_argument("--rodas")
+    p.add_argument("--anterior")
+    p.add_argument("--apoio-zip")
     p.add_argument("--saida", default=os.path.join(RAIZ, "saida"))
     a = p.parse_args()
     fonte = {}
@@ -87,20 +90,26 @@ def main():
     versao = fonte["VERSAO"]
     url = "https://github.com/%s/releases/download/v%s/" % (fonte["REPOSITORIO"], versao)
     with open(os.path.join(AQUI, "apoio.json"), encoding="utf-8") as f:
-        apoio = json.load(f)
+        apoio = {"numero": json.load(f)["numero"]}
     shutil.rmtree(a.saida, ignore_errors=True)
     base = os.path.join(a.saida, "base")
     programa = os.path.join(base, "versoes", versao)
     shutil.copytree(os.path.join(RAIZ, "app"), programa,
                     ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "sdk", "sons"))
     pasta_apoio = os.path.join(base, "apoio", str(apoio["numero"]))
-    montar_apoio(a.python, a.rodas, pasta_apoio)
-    if not apoio["url"]:
+    if a.anterior:
+        with open(a.anterior, encoding="utf-8") as f:
+            velho = json.load(f)["apoio"]
+        if velho["numero"] != apoio["numero"] or resumo(a.apoio_zip)["sha256"] != velho["sha256"]:
+            raise SystemExit("O conjunto de apoio anterior não serve")
+        with zipfile.ZipFile(a.apoio_zip) as z:
+            z.extractall(pasta_apoio)
+        apoio = velho
+    else:
+        montar_apoio(a.python, a.rodas, pasta_apoio)
         nome = "apoio-%d.zip" % apoio["numero"]
         compactar(pasta_apoio, os.path.join(a.saida, nome))
-        apoio = {"numero": apoio["numero"], "url": url + nome, **resumo(os.path.join(a.saida, nome))}
-        with open(os.path.join(AQUI, "apoio.json"), "w", encoding="utf-8") as f:
-            json.dump(apoio, f, indent=1)
+        apoio.update(url=url + nome, **resumo(os.path.join(a.saida, nome)))
     nome = "Javes_Omega-%s-programa.zip" % versao
     compactar(programa, os.path.join(a.saida, nome))
     with open(os.path.join(a.saida, "atualizacao.json"), "w", encoding="utf-8") as f:

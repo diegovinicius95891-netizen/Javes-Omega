@@ -3,7 +3,7 @@ JAVES_ÔMEGA 1.0.0
 O programa que se chamava Prosa agora é o Javes_Ômega.
 
 YOUTUBE
-Quando o YouTube pede confirmação de robô e não libera o download, a música toca pelo tocador oficial dele, dentro do programa. Não precisa de conta, de Firefox nem de arquivo de cookies.
+Quando o YouTube pede confirmação de robô e não libera o download, a música toca pelo tocador oficial dele, dentro do programa. Se o dono do vídeo só permitir o site, abre a página normal do YouTube na mesma janela. Não precisa de conta, de Firefox nem de arquivo de cookies.
 A música baixada é apagada do computador quando acaba ou quando você para.
 A lista da transmissão aparece desde o começo, com a porcentagem do download.
 

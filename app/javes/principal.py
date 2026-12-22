@@ -1530,6 +1530,11 @@ class Principal(wx.Frame):
         if not t:
             return
         e = t.estado
+        if e["erro"] and e["erro"] not in tocador.SEM_SAIDA:
+            t.ir_ao_site()
+            t.espera = 0
+            self.fala.dizer("Abrindo na página do YouTube")
+            return
         if e["erro"]:
             texto = tocador.ERROS.get(int(e["erro"]), "O tocador do YouTube deu o erro %d" % e["erro"])
             logging.error("Tocador do YouTube, erro %d: %s", e["erro"], t.titulo)
@@ -1561,7 +1566,12 @@ class Principal(wx.Frame):
         t.espera += 1
         pid = tocador.processo_do_tocador() if e["estado"] == t.TOCANDO else 0
         if not pid:
-            if t.espera >= 20 and not t.avisou:
+            if t.recado and not t.avisou:
+                t.avisou = True
+                logging.error("O YouTube respondeu: %s", t.recado)
+                self.problema("O YouTube respondeu: %s. Para ver a página, use Ir para o tocador do YouTube, no Alt Y"
+                              % t.recado.replace("\n", " ").rstrip("."))
+            elif t.espera >= 20 and not t.avisou:
                 t.avisou = True
                 self.problema("O tocador do YouTube ainda não começou. Ele pode estar esperando uma resposta. "
                               "No Alt Y, use Ir para o tocador do YouTube")

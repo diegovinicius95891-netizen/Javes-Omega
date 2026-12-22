@@ -25,7 +25,7 @@ No histórico do chat, Enter em uma linha com link abre o link. Control C copia 
 TRANSMITIR, NO ALT Y
 Música ou vídeo do YouTube: digite a busca ou cole um link, aperte Enter, escolha na lista e aperte Enter de novo. Só o som é transmitido. O programa baixa o áudio antes de tocar. A lista da transmissão já aparece durante o download, com a porcentagem e a opção de cancelar.
 A música é apagada do computador quando acaba ou quando você para.
-Se o YouTube não liberar o download, a música toca pelo tocador oficial dele, em uma janela pequena do programa. Podem aparecer anúncios, e alguns vídeos não deixam tocar fora do site. Se o tocador ficar esperando uma resposta, use Ir para o tocador do YouTube, no Alt Y.
+Se o YouTube não liberar o download, a música toca pelo tocador oficial dele, em uma janela pequena do programa. Se o dono do vídeo só deixar tocar no site, a janela abre a página normal do YouTube. Podem aparecer anúncios. Se o tocador ficar esperando uma resposta, use Ir para o tocador do YouTube, no Alt Y.
 Áudio do computador: todos os programas menos este, com ou sem o microfone, ou um programa aberto que você escolhe. No modo de todos os programas, a voz do NVDA também vai junto. Precisa do Windows 10 versão 2004 ou mais novo.
 Arquivo do computador: toca um arquivo de mídia.
 Enquanto você transmite, aparece uma lista antes das guias. Setas para cima e para baixo andam nela. Setas para a esquerda e a direita mudam o tempo, o volume, o microfone e o programa. Control com seta para cima ou para baixo muda o volume em qualquer linha. Enter pausa, para, atualiza a lista de programas ou troca de programa.

@@ -1,0 +1,72 @@
+"""Confere no Windows de verdade o que não dá para testar no Linux: o tocador e o download do SDK."""
+import hashlib
+import os
+import sys
+import tempfile
+import time
+
+os.environ["JAVES_DADOS"] = tempfile.mkdtemp()
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app"))
+import wx  # noqa: E402
+
+from javes import pastas, sdk, tocador  # noqa: E402
+
+falhas = []
+
+
+def ok(nome, certo):
+    print("OK   " if certo else "FALHA", nome, flush=True)
+    if not certo:
+        falhas.append(nome)
+
+
+pastas.preparar()
+sdk.instalar(lambda por: None)
+achado = pastas.achar_sdk()
+ok("SDK baixado do site oficial", bool(achado))
+if achado:
+    with open(os.path.join(achado, pastas.DLL), "rb") as f:
+        print("DLL", hashlib.md5(f.read()).hexdigest())
+ok("sons", bool(pastas.achar_sons()))
+
+app = wx.App()
+laco = wx.GUIEventLoop()
+wx.EventLoopBase.SetActive(laco)
+principal = wx.Frame(None, title="teste", size=(600, 400))
+principal.Show()
+
+
+def rodar(segundos, ate=lambda: False):
+    fim = time.time() + segundos
+    while time.time() < fim and not ate():
+        while laco.Pending():
+            laco.Dispatch()
+        app.ProcessPendingEvents()
+        laco.ProcessIdle()
+        time.sleep(0.02)
+    return ate()
+
+
+ok("WebView2 disponível", tocador.disponivel())
+t = tocador.Tocador("jNQXAC9IVRw", principal, lambda: None)
+rodar(20, lambda: t.estado["estado"] == 1 or t.estado["erro"])
+print("incorporado:", t.estado)
+ok("a página incorporada conversa com o programa", t.estado["estado"] != -2 or t.estado["erro"])
+ok("achou o processo do tocador", tocador.processo_do_tocador() > 0)
+t.ir_ao_site()
+rodar(30, lambda: t.estado["estado"] == 1 or t.recado)
+print("site:", t.estado, "recado:", ascii(t.recado))
+ok("a página do YouTube conversa com o programa", t.estado["estado"] != -2)
+if t.estado["estado"] == 1:
+    t.mandar("pausar")
+    ok("pausou no site", rodar(5, lambda: t.estado["estado"] == 2))
+    t.mandar("ir", 10)
+    ok("avançou no site", rodar(5, lambda: abs(t.estado["tempo"] - 10) < 1.5))
+    t.mandar("tocar")
+    ok("voltou a tocar no site", rodar(5, lambda: t.estado["estado"] == 1))
+else:
+    print("AVISO: o YouTube não tocou neste computador do GitHub; pausar e avançar não foram testados")
+t.fechar()
+rodar(1)
+sys.stdout.flush()
+os._exit(1 if falhas else 0)
