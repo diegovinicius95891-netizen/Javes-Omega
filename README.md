@@ -17,7 +17,7 @@ O SDK e os sons do TeamTalk são da BearWare.dk e não estão neste repositório
 ## Lançar uma versão
 
 1. Mude `VERSAO` em `app/javes/__init__.py` e escreva `app/NOVIDADES.txt`, com o número na primeira linha.
-2. Envie para o `main` e espere o "Testar no Windows" passar, na aba Actions.
+2. Envie para o `main` e espere o "Testar" passar, na aba Actions.
 3. Na aba Actions, abra "Lançar versão" e aperte "Run workflow". Ele monta o instalador e publica.
 
 Para trocar o Python ou as bibliotecas, mude `ferramentas/pacotes.txt` e aumente o número em `ferramentas/apoio.json`.

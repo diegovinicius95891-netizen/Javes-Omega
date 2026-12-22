@@ -148,6 +148,7 @@ class Principal(wx.Frame):
         self.mic_tx = None               # True aberto, False fechado, None como a pessoa deixou
         self.baixando, self.preparando, self.ultima_busca = None, False, ""
         self.tocador = None              # tocador.Tocador, quando o YouTube não libera o download
+        self.yt_navegador = False        # nesta sessão, a pessoa preferiu o navegador dela
         self.yt_recusou = False          # nesta sessão, o YouTube já recusou um download
         self.atualizando = False
         self.pronta = ""                 # versão nova já baixada, esperando reiniciar
@@ -1504,9 +1505,12 @@ class Principal(wx.Frame):
     # ---- tocador oficial, para quando o download não é liberado
     def _tocar_no_tocador(self, item):
         video = tocador.VIDEO.search(item["endereco"])
-        if not video or not tocador.disponivel() or not self.pode_transmitir():
+        if not video or not self.pode_transmitir():
             return False
         self.parar_midia(avisar=False)
+        if self.yt_navegador or not tocador.disponivel():
+            self._tocar_no_navegador(item["titulo"], video.group(1))
+            return True
         try:
             self.tocador = tocador.Tocador(video.group(1), self, lambda: wx.CallAfter(self._tocador_fechado))
         except Exception:
@@ -1566,15 +1570,13 @@ class Principal(wx.Frame):
         t.espera += 1
         pid = tocador.processo_do_tocador() if e["estado"] == t.TOCANDO else 0
         if not pid:
-            if t.recado and not t.avisou:
+            if not t.no_site and t.espera >= 12:       # o tocador incorporado não reagiu
+                t.ir_ao_site()
+                t.espera = 0
+            elif not t.avisou and (t.recado or t.espera >= 20):
                 t.avisou = True
-                logging.error("O YouTube respondeu: %s", t.recado)
-                self.problema("O YouTube respondeu: %s. Para ver a página, use Ir para o tocador do YouTube, no Alt Y"
-                              % t.recado.replace("\n", " ").rstrip("."))
-            elif t.espera >= 20 and not t.avisou:
-                t.avisou = True
-                self.problema("O tocador do YouTube ainda não começou. Ele pode estar esperando uma resposta. "
-                              "No Alt Y, use Ir para o tocador do YouTube")
+                logging.error("O YouTube não tocou %s: %s", t.video, t.recado or "sem resposta")
+                wx.CallAfter(self._youtube_pediu, t)
             return
         if self.preparando:
             return
@@ -1599,6 +1601,47 @@ class Principal(wx.Frame):
                 t.fechar()
                 self._mostrar_transmissao()
         self._em_fundo(lambda: captura.FontePrograma(pid), pronta)
+
+    def _youtube_pediu(self, t):
+        """O YouTube quer uma confirmação. Quem responde é a pessoa, do jeito que preferir."""
+        if self.tocador is not t:
+            return
+        recado = " ".join(t.recado.split("\n")[0].split()).rstrip(".")
+        with wx.MessageDialog(self, "O YouTube não tocou esta música%s.\n\nPosso abrir no teu navegador e "
+                              "transmitir o som dele. Ou você pode entrar com a tua conta do YouTube na janela "
+                              "do tocador, uma vez só." % (" e respondeu: " + recado if recado else ""),
+                              "YouTube", wx.YES_NO | wx.CANCEL | wx.ICON_INFORMATION) as d:
+            d.SetYesNoCancelLabels("&Abrir no navegador", "&Entrar com a conta", "&Cancelar")
+            resposta = d.ShowModal()
+        if self.tocador is not t:
+            return
+        if resposta == wx.ID_NO:
+            t.ir_para()
+            return
+        titulo, video = t.titulo, t.video
+        self._tocador_fechado()
+        if resposta == wx.ID_YES:
+            self.yt_navegador = True
+            self._tocar_no_navegador(titulo, video)
+
+    def _tocar_no_navegador(self, titulo, video):
+        antes = {pid for pid, nome in captura.programas_abertos() if "YouTube" in nome}
+        self.opcao("Abrindo %s no navegador" % titulo +
+                   (". Se a música anterior ainda estiver tocando, feche a aba dela" if antes else ""))
+        webbrowser.open("https://www.youtube.com/watch?v=" + video)
+        self._esperar_navegador(titulo, 0)
+
+    def _esperar_navegador(self, titulo, vez):
+        """Acha a janela do navegador com o YouTube aberto e transmite só o som dele."""
+        achado = next((pid for pid, nome in captura.programas_abertos()
+                       if "YouTube" in nome and nome.lower().endswith(tocador.NAVEGADORES)), 0)
+        if achado:
+            self.transmitir_programa(achado, titulo + ", no navegador")
+        elif vez < 25:
+            wx.CallLater(1000, self._esperar_navegador, titulo, vez + 1)
+        else:
+            self.problema("Não encontrei a janela do navegador. Abra a música e use, no Alt Y, "
+                          "Áudio do computador, Um programa aberto")
 
     def cmd_ir_tocador(self):
         if self.tocador:

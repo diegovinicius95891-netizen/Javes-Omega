@@ -7,7 +7,8 @@ jeito que o de qualquer outro programa aberto.
 A página e o programa conversam por um endereço local: a cada instante ela conta como está
 e recebe o que fazer.
 
-Quando o dono do vídeo não permite o tocador fora do YouTube, a mesma janela abre a página
+Quando o tocador incorporado não toca, porque o dono do vídeo não permite ou porque o
+YouTube desconfia da conexão, a mesma janela abre a página
 normal do vídeo em youtube.com, como um navegador. Aí a conversa é pelo canal de mensagens
 do WebView2.
 """
@@ -28,6 +29,7 @@ ERROS = {2: "O endereço do vídeo não é válido", 5: "O tocador do YouTube n�
          100: "Este vídeo não existe mais ou é particular",
          101: "O dono deste vídeo só deixa tocar no site do YouTube",
          150: "O dono deste vídeo só deixa tocar no site do YouTube"}
+NAVEGADORES = ("chrome.exe", "msedge.exe", "firefox.exe", "opera.exe", "brave.exe", "vivaldi.exe")
 SEM_SAIDA = (2, 100)                     # erros que a página do vídeo também daria
 SITE = r"""(function () {
   if (window.top !== window || !/(^|\.)youtube\.com$/.test(location.hostname)) return;
@@ -44,11 +46,13 @@ SITE = r"""(function () {
     var v = video(), p = document.querySelector("#movie_player"), estado = -1;
     var anuncio = !!(p && p.classList.contains("ad-showing"));
     if (v && v.readyState > 1) estado = v.ended && !anuncio ? 0 : v.paused ? 2 : 1;
-    var r = document.querySelector(".ytp-error-content-wrap-reason, yt-player-error-message-renderer #reason");
+    var r = Array.from(document.querySelectorAll(
+      "yt-playability-error-supported-renderers, .ytp-error-content-wrap-reason")).find(function (n) {
+        return n.offsetParent && n.innerText.trim(); });
     window.chrome.webview.postMessage(JSON.stringify({
       video: new URLSearchParams(location.search).get("v") || "", estado: estado, anuncio: anuncio,
       tempo: v && !anuncio ? v.currentTime || 0 : 0, duracao: v && !anuncio && isFinite(v.duration) ? v.duration : 0,
-      recado: r && r.offsetParent ? r.innerText.slice(0, 300) : ""}));
+      recado: r && estado !== 1 ? r.innerText.trim().slice(0, 200) : ""}));
   }, 300);
 })();"""
 PAGINA = """<!doctype html><html lang="pt-BR"><meta charset="utf-8"><title>Tocador do YouTube</title>

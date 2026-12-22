@@ -29,24 +29,8 @@ jobs:
           if v['VERSAO'] not in titulo:
               raise SystemExit('::error::A primeira linha de app/NOVIDADES.txt não é da versão ' + v['VERSAO'])
           PY
-      - name: Ferramentas
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq nsis gcc-mingw-w64-x86-64 >/dev/null
-      - name: Aproveitar o conjunto de apoio anterior, se ele não mudou
-        run: |
-          mkdir -p partes
-          N=$(python3 -c "import json; print(json.load(open('ferramentas/apoio.json'))['numero'])")
-          if gh release download --pattern atualizacao.json --dir partes 2>/dev/null && \
-             [ "$(python3 -c "import json; print(json.load(open('partes/atualizacao.json'))['apoio']['numero'])")" = "$N" ]; then
-            curl -fsSL -o partes/apoio.zip "$(python3 -c "import json; print(json.load(open('partes/atualizacao.json'))['apoio']['url'])")"
-            echo "FORMA=--anterior partes/atualizacao.json --apoio-zip partes/apoio.zip" >> "$GITHUB_ENV"
-          else
-            curl -fsSL -o partes/python.tar.gz "https://github.com/astral-sh/python-build-standalone/releases/download/20260718/cpython-3.12.13%2B20260718-x86_64-pc-windows-msvc-install_only.tar.gz"
-            tar xzf partes/python.tar.gz -C partes
-            pip download -q --platform win_amd64 --python-version 312 --only-binary=:all: --no-deps -r ferramentas/pacotes.txt -d partes/rodas
-            echo "FORMA=--python partes/python --rodas partes/rodas" >> "$GITHUB_ENV"
-          fi
       - name: Montar
-        run: python3 ferramentas/montar.py $FORMA
+        run: ferramentas/preparar.sh
       - name: Publicar
         run: |
           {

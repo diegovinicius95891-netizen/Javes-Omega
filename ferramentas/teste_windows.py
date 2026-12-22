@@ -51,7 +51,8 @@ ok("WebView2 disponível", tocador.disponivel())
 t = tocador.Tocador("jNQXAC9IVRw", principal, lambda: None)
 rodar(20, lambda: t.estado["estado"] == 1 or t.estado["erro"])
 print("incorporado:", t.estado)
-ok("a página incorporada conversa com o programa", t.estado["estado"] != -2 or t.estado["erro"])
+if t.estado["estado"] == -2 and not t.estado["erro"]:
+    print("AVISO: o tocador incorporado não respondeu; o programa passaria para a página")
 ok("achou o processo do tocador", tocador.processo_do_tocador() > 0)
 crus = []
 contou = t.contou
@@ -83,6 +84,8 @@ t.ir_ao_site()
 rodar(30, lambda: t.estado["estado"] == 1 or t.recado)
 print("site:", t.estado, "recado:", ascii(t.recado))
 ok("a página do YouTube conversa com o programa", t.estado["estado"] != -2)
+if t.estado["estado"] != 1:
+    ok("o aviso do YouTube chegou ao programa", bool(t.recado))
 t.mandar("eco")
 ok("o programa consegue mandar ordens para a página", rodar(5, lambda: any("eco" in c for c in crus)))
 for cru in crus:
