@@ -1,4 +1,4 @@
-"""Busca e baixa o áudio do YouTube com o yt-dlp, em outro processo, sem travar a janela."""
+"""Busca e baixa o áudio do YouTube e do SoundCloud com o yt-dlp, em outro processo, sem travar a janela."""
 import glob
 import json
 import logging
@@ -20,6 +20,7 @@ DENO = next((d for d in (os.path.join(PASTA_PY, "deno.exe"), os.path.join(PASTA_
 LINK = re.compile(r"https?://\S+", re.I)
 SEM_JANELA = 0x08000000
 ANDAMENTO = "ANDAMENTO "
+FONTES = [("youtube", "YouTube"), ("soundcloud", "SoundCloud")]
 # Os programas de quem o yt-dlp empresta o jeito de falar com o YouTube. O segundo
 # conjunto só é usado quando o primeiro não oferece um áudio que dê para baixar.
 CLIENTES = (None, "tv,web_embedded,mweb")
@@ -38,6 +39,10 @@ def _comando(*argumentos, cfg=None):
     elif login == "arquivo" and os.path.isfile(cfg["yt_cookies"]):
         c += ["--cookies", cfg["yt_cookies"]]
     return c + list(argumentos)
+
+
+def do_soundcloud(endereco):
+    return bool(re.match(r"https?://([\w-]+\.)*(soundcloud\.com|snd\.sc)/", endereco, re.I))
 
 
 def _pediu_robo(saida):
@@ -70,8 +75,8 @@ class Tarefa:
     ao_andar recebe a porcentagem. Toda falha vai para o erros.log, com a saída do yt-dlp.
     """
 
-    def __init__(self, comandos, ler, ao_terminar, limite, ao_andar=None, sem_noticia=120):
-        self.cancelada = False
+    def __init__(self, comandos, ler, ao_terminar, limite, ao_andar=None, sem_noticia=120, site="YouTube"):
+        self.cancelada, self._site = False, site
         self._comandos, self._ler, self._fim = comandos, ler, ao_terminar
         self._andar, self._limite, self._sem_noticia = ao_andar, limite, sem_noticia
         self._abrir(comandos[0])             # aqui, para quem chamou receber o OSError
@@ -95,7 +100,7 @@ class Tarefa:
             logging.exception("Falha ao usar o yt-dlp")
             resultado, erro = None, "Erro inesperado: %s" % e
         if not self.cancelada:
-            self._fim(resultado, erro)
+            self._fim(resultado, erro.replace("YouTube", self._site) if self._site != "YouTube" else erro)
 
     def _ler_saida(self, linhas):
         for linha in self._processo.stdout:
@@ -176,11 +181,12 @@ def _ler_busca(texto):
     return achados
 
 
-def buscar(texto, ao_terminar, cfg=None, quantos=20):
+def buscar(texto, ao_terminar, cfg=None, quantos=20, fonte="youtube"):
     link = LINK.match(texto)
-    alvo = link.group() if link else "ytsearch%d:%s" % (quantos, texto)
+    alvo = link.group() if link else "%s%d:%s" % ("scsearch" if fonte == "soundcloud" else "ytsearch", quantos, texto)
+    site = "SoundCloud" if (do_soundcloud(alvo) if link else fonte == "soundcloud") else "YouTube"
     return Tarefa([_comando("--flat-playlist", "--dump-single-json", "--", alvo, cfg=cfg)],
-                  _ler_busca, ao_terminar, 60)
+                  _ler_busca, ao_terminar, 60, site=site)
 
 
 def _ler_caminho(texto):
@@ -193,17 +199,23 @@ def _ler_caminho(texto):
 def baixar(endereco, ao_terminar, ao_andar=None, cfg=None):
     """Baixa só o áudio, para a pessoa poder avançar e voltar sem engasgo."""
     os.makedirs(CACHE, exist_ok=True)
-    comandos = []
-    for clientes in CLIENTES:
+    comandos, soundcloud = [], do_soundcloud(endereco)
+    if soundcloud:       # algumas músicas pagas só têm um trecho de 30 segundos, que não serve
+        inteira = "[format_id!*=preview]"
+        formato = "bestaudio[protocol^=http]%s/bestaudio%s" % (inteira, inteira)
+    else:
+        formato = "bestaudio[ext=m4a]/bestaudio/best"
+    for clientes in CLIENTES[:1] if soundcloud else CLIENTES:
         extra = ["--extractor-args", "youtube:player_client=" + clientes] if clientes else []
         comandos.append(_comando(
-            *extra, "--format", "bestaudio[ext=m4a]/bestaudio/best", "--match-filters", "!is_live",
+            *extra, "--format", formato, "--match-filters", "!is_live",
             "--no-simulate", "--print", "after_move:filepath", "--no-part", "--fixup", "never",
             "--newline", "--progress", "--progress-delta", "1", "--progress-template",
             "download:" + ANDAMENTO + "%(progress.downloaded_bytes)s %(progress.total_bytes)s "
             "%(progress.total_bytes_estimate)s",
             "--output", os.path.join(CACHE, "%(id)s-" + secrets.token_hex(4) + ".%(ext)s"), "--", endereco, cfg=cfg))
-    return Tarefa(comandos, _ler_caminho, ao_terminar, 1800, ao_andar)
+    return Tarefa(comandos, _ler_caminho, ao_terminar, 1800, ao_andar,
+                  site="SoundCloud" if soundcloud else "YouTube")
 
 
 def atualizar(ao_terminar):

@@ -97,6 +97,7 @@ PADRAO = {
     "midia_arquivo": "",
     "midia_volume": 50,
     "midia_repetir": False,
+    "musica_fonte": "youtube",    # onde procurar: "youtube" ou "soundcloud"
     "yt_login": "",               # "", "firefox" ou "arquivo"
     "yt_cookies": "",
     "gravar_pasta": "",

@@ -994,8 +994,8 @@ class Preferencias(wx.Dialog):
                  ("arquivo", "Arquivo de cookies")]
 
     def youtube(self, p, f):
-        f.texto("&Sobre a conta:", "Não precisa mexer aqui. Quando o YouTube recusa o download, a música toca pelo "
-                "tocador oficial dele. Se mesmo assim você preferir baixar com uma conta, entre no YouTube pelo "
+        f.texto("&Sobre a conta:", "Não precisa mexer aqui. Às vezes o YouTube recusa o download por um tempo, e o "
+                "programa oferece outros caminhos. Se você preferir baixar sempre com uma conta, entre no YouTube pelo "
                 "Firefox e escolha essa opção. O arquivo de cookies é um txt exportado por uma extensão do navegador. "
                 "Ele dá acesso à tua conta, então não mande para ninguém. O YouTube pode limitar contas que "
                 "baixam muito, por isso é melhor usar uma conta secundária.", leitura=True, linhas=True)
@@ -1185,13 +1185,17 @@ class DialogoPrograma(Dialogo):
 
 
 class DialogoYoutube(Dialogo):
-    """Pesquisa no YouTube. Enter na busca pesquisa; Enter em um resultado transmite."""
+    """Pesquisa no YouTube ou no SoundCloud. Enter na busca pesquisa; Enter em um resultado transmite."""
 
-    def __init__(self, pai, cfg, dizer, ultima=""):
-        super().__init__(pai, "Transmitir música ou vídeo do YouTube")
+    def __init__(self, pai, cfg, dizer, ultima="", fonte="", ja=False):
+        super().__init__(pai, "Transmitir música da internet")
         self.cfg, self.dizer, self.tarefa, self.itens, self.item = cfg, dizer, None, [], None
         self.busca = self.f.rotulado("&Pesquisar, ou colar um link:",
                                      lambda: wx.TextCtrl(self, value=ultima, style=wx.TE_PROCESS_ENTER))
+        fontes = [i for i, _ in youtube.FONTES]
+        fonte = fonte or cfg["musica_fonte"]
+        self.fonte = self.f.escolha("&Onde procurar:", [n for _, n in youtube.FONTES],
+                                    fontes.index(fonte) if fonte in fontes else 0)
         self.f.botao("P&rocurar", self.procurar)
         self.lista = self.f.rotulado("&Resultados:", lambda: wx.ListBox(self, style=wx.LB_SINGLE | wx.WANTS_CHARS))
         self.lista.SetMinSize((520, 220))
@@ -1203,6 +1207,11 @@ class DialogoYoutube(Dialogo):
         self.Bind(wx.EVT_BUTTON, lambda e: self.transmitir(), id=wx.ID_OK)
         self.busca.SetFocus()
         self.busca.SelectAll()
+        if ja:
+            wx.CallAfter(self.procurar)
+
+    def qual_fonte(self):
+        return youtube.FONTES[self.fonte.Selection][0]
 
     def ao_teclar(self, e):
         if e.GetKeyCode() in (wx.WXK_RETURN, wx.WXK_NUMPAD_ENTER):
@@ -1215,9 +1224,10 @@ class DialogoYoutube(Dialogo):
         if not texto:
             return
         self.cancelar()
-        self.dizer("Procurando")
+        self.dizer("Procurando no " + youtube.FONTES[self.fonte.Selection][1])
         try:
-            self.tarefa = youtube.buscar(texto, lambda r, erro: wx.CallAfter(self.chegou, r, erro), self.cfg)
+            self.tarefa = youtube.buscar(texto, lambda r, erro: wx.CallAfter(self.chegou, r, erro), self.cfg,
+                                         fonte=self.qual_fonte())
         except OSError as erro:
             self.dizer("Não consegui abrir o buscador: %s" % erro)
 

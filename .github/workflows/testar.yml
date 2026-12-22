@@ -32,6 +32,17 @@ jobs:
           name: instalador
       - shell: pwsh
         run: ferramentas/teste_instalador.ps1
+  musica:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
+      - run: pip install -q "yt-dlp[default]" deno
+      - run: python -X utf8 -u ferramentas/teste_musica.py
   testar:
     runs-on: windows-latest
     timeout-minutes: 15

@@ -103,7 +103,7 @@ COMANDOS = [
     ("&Servidor", "", "propriedades", "&Propriedades do servidor...", "F9", False),
     ("&Servidor", "", "salvar_servidor", "&Salvar configuração", "Ctrl+Shift+S", False),
     ("&Servidor", "", "estatisticas", "&Estatísticas do servidor...", "Shift+F9", False),
-    ("Transmitir (&Y)", "", "youtube", "&Música ou vídeo do YouTube...", "", False),
+    ("Transmitir (&Y)", "", "youtube", "&Música do YouTube ou do SoundCloud...", "", False),
     ("Transmitir (&Y)", "&Áudio do computador", "pc_tudo:1", "&Todos os programas, menos este, com o microfone", "", False),
     ("Transmitir (&Y)", "&Áudio do computador", "pc_tudo:0", "Todos os programas, menos este, &sem o microfone", "", False),
     ("Transmitir (&Y)", "&Áudio do computador", "pc_programa", "Um &programa aberto...", "", False),
@@ -171,8 +171,6 @@ class Principal(wx.Frame):
         self.mic_tx = None               # True aberto, False fechado, None como a pessoa deixou
         self.baixando, self.preparando, self.ultima_busca = None, False, ""
         self.tocador = None              # tocador.Tocador, quando o YouTube não libera o download
-        self.yt_navegador = False        # nesta sessão, a pessoa preferiu o navegador dela
-        self.yt_recusou = False          # nesta sessão, o YouTube já recusou um download
         self.passos = 0
         self.baixa = None                # {"titulo", "por"}, enquanto uma música é baixada
         self.np = None                   # status anterior, enquanto o não perturbe está ativado
@@ -1578,20 +1576,20 @@ class Principal(wx.Frame):
     def transmitir_programa(self, pid, nome, microfone=None):
         self._transmitir_fonte(lambda: captura.FontePrograma(pid), nome, microfone, pid)
 
-    def cmd_youtube(self):
+    def cmd_youtube(self, busca="", fonte=""):
         if not self.pode_transmitir():
             return
-        with D.DialogoYoutube(self, self.cfg, self.fala.dizer, self.ultima_busca) as d:
+        with D.DialogoYoutube(self, self.cfg, self.fala.dizer, busca or self.ultima_busca, fonte, bool(busca)) as d:
             escolheu = d.ShowModal() == wx.ID_OK
             d.cancelar()
             self.ultima_busca, item = d.busca.Value, d.item
+            if not fonte:                    # a fonte de um desvio não vira a preferida
+                self.cfg["musica_fonte"] = d.qual_fonte()
         if escolheu and item:
             self.baixar_youtube(item)
 
     def baixar_youtube(self, item):
         self._cancelar_download()
-        if self.yt_recusou and self._tocar_no_tocador(item):
-            return
         titulo = item["titulo"]
         baixa = self.baixa = {"titulo": titulo, "por": 0, "falado": time.monotonic()}
 
@@ -1610,8 +1608,9 @@ class Principal(wx.Frame):
             if not erro and self.iniciar_midia("youtube", caminho, titulo):
                 if not any(j.midia or j.baixa for j in self.grupo.janelas if j is not self):
                     youtube.limpar_cache(menos=caminho)
-            elif erro in (youtube.ROBO, youtube.RECUSOU) and self._tocar_no_tocador(item):
-                self.yt_recusou = True
+            elif erro in (youtube.ROBO, youtube.RECUSOU):
+                self._mostrar_transmissao()
+                self._download_recusado(item, erro)
             elif erro:
                 self._mostrar_transmissao()
                 self.registrar("Não consegui baixar %s: %s" % (titulo, erro))
@@ -1628,15 +1627,39 @@ class Principal(wx.Frame):
             self.problema("Não consegui abrir o buscador: %s" % erro)
         self._mostrar_transmissao()
 
+    def _download_recusado(self, item, erro):
+        """A recusa do YouTube costuma ser passageira. A próxima música tenta o download de novo."""
+        self.trazer()
+        self.registrar("%s. %s" % (erro, item["titulo"]))
+        opcoes = [("soundcloud", "Procurar esta música no SoundCloud"),
+                  ("repetir", "Tentar de novo no YouTube"),
+                  ("tocador", "Usar o tocador do YouTube, dentro do programa. Pode ter anúncio"),
+                  ("navegador", "Abrir no meu navegador e transmitir o som dele. Pode ter anúncio")]
+        if not tocador.disponivel():
+            del opcoes[2]
+        with D.DialogoEscolha(self, "O YouTube não liberou esta música agora", "&O que fazer:", opcoes) as d:
+            escolha = d.escolher()
+        if escolha == "soundcloud":
+            # o nome do vídeo costuma trazer enfeites que atrapalham a busca
+            limpo = re.sub(r"[\(\[][^\)\]]*[\)\]]|\b(official|oficial|video|vídeo|clipe|lyrics?|letra|4k|hd)\b|[|#]",
+                           " ", item["titulo"], flags=re.I)
+            self.cmd_youtube(" ".join(limpo.split()) or item["titulo"], "soundcloud")
+        elif escolha == "repetir":
+            self.baixar_youtube(item)
+        elif escolha == "tocador" and not self._tocar_no_tocador(item):
+            self.problema("Não consegui abrir o tocador do YouTube")
+        elif escolha == "navegador":
+            video = tocador.VIDEO.search(item["endereco"])
+            if video and self.pode_transmitir():
+                self.parar_midia(avisar=False)
+                self._tocar_no_navegador(item["titulo"], video.group(1))
+
     # ---- tocador oficial, para quando o download não é liberado
     def _tocar_no_tocador(self, item):
         video = tocador.VIDEO.search(item["endereco"])
         if not video or not self.pode_transmitir():
             return False
         self.parar_midia(avisar=False)
-        if self.yt_navegador or not tocador.disponivel():
-            self._tocar_no_navegador(item["titulo"], video.group(1))
-            return True
         if any(j.tocador for j in self.grupo.janelas):      # os dois sons sairiam misturados
             self.problema("O tocador do YouTube já está em uso em outra janela do cliente. Pare lá primeiro")
             return True
@@ -1751,7 +1774,6 @@ class Principal(wx.Frame):
         titulo, video = t.titulo, t.video
         self._tocador_fechado()
         if resposta == wx.ID_YES:
-            self.yt_navegador = True
             self._tocar_no_navegador(titulo, video)
 
     def _tocar_no_navegador(self, titulo, video):

@@ -1,3 +1,10 @@
+JAVES_ÔMEGA 1.2.0
+
+MÚSICA
+Agora dá para procurar também no SoundCloud. Ele toca direto no programa, sem navegador e sem conta. Fica no Alt Y, em Música do YouTube ou do SoundCloud.
+O navegador não abre mais sozinho. Quando o YouTube recusa uma música, o programa pergunta o que fazer: procurar no SoundCloud, tentar de novo, usar o tocador do YouTube ou abrir no navegador.
+Correção: depois de uma recusa do YouTube, o programa parava de tentar o download até ser fechado. Agora ele tenta em cada música.
+
 JAVES_ÔMEGA 1.1.0
 
 MENSAGENS PRIVADAS
