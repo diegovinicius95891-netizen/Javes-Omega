@@ -124,10 +124,11 @@ class _Janela(wx.Frame):
         super().__init__(pai, title="Tocador do YouTube", size=(480, 330),
                          style=wx.CAPTION | wx.CLOSE_BOX | wx.RESIZE_BORDER | wx.FRAME_NO_TASKBAR
                          | wx.FRAME_FLOAT_ON_PARENT)
+        self.ao_contar = ao_contar
         self.web = web.WebView.New(self, url=endereco, backend=web.WebViewBackendEdge)
         self.web.AddScriptMessageHandler("javes")
         self.web.AddUserScript(SITE)
-        self.web.Bind(web.EVT_WEBVIEW_SCRIPT_MESSAGE_RECEIVED, lambda e: ao_contar(e.GetString()))
+        self.web.Bind(web.EVT_WEBVIEW_SCRIPT_MESSAGE_RECEIVED, lambda e: self.ao_contar(e.GetString()))
         self.web.Bind(web.EVT_WEBVIEW_NEWWINDOW, lambda e: None)      # nada abre outra janela
         self.Bind(wx.EVT_CLOSE, lambda e: ao_fechar())
         tela = wx.GetClientDisplayRect()

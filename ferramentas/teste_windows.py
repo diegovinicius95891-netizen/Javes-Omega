@@ -53,10 +53,37 @@ rodar(20, lambda: t.estado["estado"] == 1 or t.estado["erro"])
 print("incorporado:", t.estado)
 ok("a página incorporada conversa com o programa", t.estado["estado"] != -2 or t.estado["erro"])
 ok("achou o processo do tocador", tocador.processo_do_tocador() > 0)
+crus = []
+contou = t.contou
+
+
+def espiar(texto):
+    if "espia" in texto:
+        crus.append(texto)
+    else:
+        contou(texto)
+
+
+t.janela.ao_contar = espiar
+t.janela.web.AddUserScript("""(function () {
+  if (window.top !== window) return;
+  window.chrome.webview.addEventListener("message", function (e) {
+    window.chrome.webview.postMessage("espia eco " + e.data); });
+  setTimeout(function () {
+    var v = document.querySelector("video"), p = document.querySelector("#movie_player");
+    window.chrome.webview.postMessage("espia pagina " + location.href + " | " + document.title + " | video "
+      + (v ? [v.readyState, v.paused, v.muted, v.networkState, v.error && v.error.message].join(",") : "nenhum")
+      + " | classes " + (p ? p.className : "") + " | texto " + (p ? p.innerText.slice(0, 600) : document.body.innerText.slice(0, 600)));
+  }, 12000);
+})();""")
 t.ir_ao_site()
 rodar(30, lambda: t.estado["estado"] == 1 or t.recado)
 print("site:", t.estado, "recado:", ascii(t.recado))
 ok("a página do YouTube conversa com o programa", t.estado["estado"] != -2)
+t.mandar("eco")
+ok("o programa consegue mandar ordens para a página", rodar(5, lambda: any("eco" in c for c in crus)))
+for cru in crus:
+    print(ascii(cru))
 if t.estado["estado"] == 1:
     t.mandar("pausar")
     ok("pausou no site", rodar(5, lambda: t.estado["estado"] == 2))
