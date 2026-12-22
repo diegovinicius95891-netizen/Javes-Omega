@@ -7,6 +7,7 @@ O microfone continua separado, na transmissão de voz normal.
 Um programa:  Placasom.exe, da Mini Mesa de Som.
 Tudo menos este programa:  a mesma API do Windows, no modo que exclui um processo.
 """
+import array
 import collections
 import ctypes
 import os
@@ -347,6 +348,7 @@ class AoVivo:
 
     def __init__(self, fonte):
         self.fonte, self._fechado = fonte, threading.Event()
+        self.ganho = lambda: 1.0          # o tocador toca baixinho, e aqui o som volta ao normal
         caminho = "/%s.caf" % secrets.token_hex(16)     # ninguém mais adivinha o endereço
         dono = self
 
@@ -385,6 +387,9 @@ class AoVivo:
         self.fonte.tirar()
         while not self._fechado.is_set():
             dados = self.fonte.tirar()
+            ganho = self.ganho()
+            if dados and ganho != 1.0:
+                dados = array.array("f", map(ganho.__mul__, array.array("f", dados))).tobytes()
             falta = int((time.perf_counter() - inicio) * TAXA) - enviados - TAXA // 20
             if not dados and falta > 0:       # ninguém tocando nada: completa com silêncio
                 dados = bytes(falta * QUADRO)

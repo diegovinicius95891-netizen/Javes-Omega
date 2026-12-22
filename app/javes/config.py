@@ -96,6 +96,7 @@ PADRAO = {
     # Mídia e gravação
     "midia_arquivo": "",
     "midia_volume": 50,
+    "midia_volume_eu": 50,        # o quanto eu mesmo ouço da minha transmissão
     "midia_repetir": False,
     "musica_fonte": "youtube",    # onde procurar: "youtube" ou "soundcloud"
     "yt_login": "",               # "", "firefox" ou "arquivo"

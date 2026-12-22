@@ -29,6 +29,18 @@ if achado:
         print("DLL", hashlib.md5(f.read()).hexdigest())
 ok("sons", bool(pastas.achar_sons()))
 
+from javes import forum  # noqa: E402
+
+cats = forum.categorias()
+print("fórum:", len(cats), [c["texto"][:70] for c in cats[:3]])
+ok("categorias do fórum", len(cats) > 5 and all(c["id"] for c in cats))
+tops = next((t for t in map(lambda c: forum.topicos(c["endereco"]), cats) if t), [])
+print([t["texto"] for t in tops[:4]])
+ok("tópicos do fórum", bool(tops))
+msgs = forum.mensagens(tops[-1]["endereco"]) if tops else []
+print([(m["titulo"], m["autor"], len(m["corpo"])) for m in msgs[:4]])
+ok("mensagens do fórum", bool(msgs) and all(m["autor"] and m["corpo"] for m in msgs))
+
 app = wx.App()
 laco = wx.GUIEventLoop()
 wx.EventLoopBase.SetActive(laco)
@@ -50,7 +62,7 @@ def rodar(segundos, ate=lambda: False):
 ok("WebView2 disponível", tocador.disponivel())
 t = tocador.Tocador("jNQXAC9IVRw", principal, lambda: None)
 rodar(20, lambda: t.estado["estado"] == 1 or t.estado["erro"])
-print("incorporado:", t.estado)
+print("incorporado:", t.estado, "volume", t.volume, "ganho", t.ganho())
 if t.estado["estado"] == -2 and not t.estado["erro"]:
     print("AVISO: o tocador incorporado não respondeu; o programa passaria para a página")
 ok("achou o processo do tocador", tocador.processo_do_tocador() > 0)
@@ -82,7 +94,7 @@ t.janela.web.AddUserScript("""(function () {
 })();""")
 t.ir_ao_site()
 rodar(30, lambda: t.estado["estado"] == 1 or t.recado)
-print("site:", t.estado, "recado:", ascii(t.recado))
+print("site:", t.estado, "recado:", ascii(t.recado), "volume", t.volume, "ganho", t.ganho())
 ok("a página do YouTube conversa com o programa", t.estado["estado"] != -2)
 if t.estado["estado"] != 1:
     ok("o aviso do YouTube chegou ao programa", bool(t.recado))
@@ -100,6 +112,12 @@ if t.estado["estado"] == 1:
 else:
     print("AVISO: o YouTube não tocou neste computador do GitHub; pausar e avançar não foram testados")
 t.fechar()
+rodar(1)
+j = forum.JanelaForum(principal, forum.para_participar("mensagens", 3), lambda: None)
+rodar(12, lambda: "login" in j.web.GetCurrentURL())
+print("janela do fórum:", j.web.GetCurrentURL(), "|", j.web.GetCurrentTitle())
+ok("a janela do fórum abre a página de entrada", "audiogames.com.br" in j.web.GetCurrentURL())
+j.Close()
 rodar(1)
 sys.stdout.flush()
 os._exit(1 if falhas else 0)

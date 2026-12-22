@@ -29,6 +29,7 @@ ERROS = {2: "O endereço do vídeo não é válido", 5: "O tocador do YouTube n�
          100: "Este vídeo não existe mais ou é particular",
          101: "O dono deste vídeo só deixa tocar no site do YouTube",
          150: "O dono deste vídeo só deixa tocar no site do YouTube"}
+BAIXINHO = 3                             # volume da página, em por cento
 NAVEGADORES = ("chrome.exe", "msedge.exe", "firefox.exe", "opera.exe", "brave.exe", "vivaldi.exe")
 SEM_SAIDA = (2, 100)                     # erros que a página do vídeo também daria
 SITE = r"""(function () {
@@ -46,15 +47,21 @@ SITE = r"""(function () {
     var v = video(), p = document.querySelector("#movie_player"), estado = -1;
     var anuncio = !!(p && p.classList.contains("ad-showing"));
     if (v && v.readyState > 1) estado = v.ended && !anuncio ? 0 : v.paused ? 2 : 1;
+    var vol = 0;
+    if (p && p.setVolume && p.getVolume) {
+      if (p.isMuted && p.isMuted()) p.unMute();
+      if (p.getVolume() !== BAIXINHO) p.setVolume(BAIXINHO);
+      vol = p.getVolume();
+    }
     var r = Array.from(document.querySelectorAll(
       "yt-playability-error-supported-renderers, .ytp-error-content-wrap-reason")).find(function (n) {
         return n.offsetParent && n.innerText.trim(); });
     window.chrome.webview.postMessage(JSON.stringify({
-      video: new URLSearchParams(location.search).get("v") || "", estado: estado, anuncio: anuncio,
+      video: new URLSearchParams(location.search).get("v") || "", estado: estado, anuncio: anuncio, volume: vol,
       tempo: v && !anuncio ? v.currentTime || 0 : 0, duracao: v && !anuncio && isFinite(v.duration) ? v.duration : 0,
       recado: r && estado !== 1 ? r.innerText.trim().slice(0, 200) : ""}));
   }, 300);
-})();"""
+})();""".replace("BAIXINHO", str(BAIXINHO))
 PAGINA = """<!doctype html><html lang="pt-BR"><meta charset="utf-8"><title>Tocador do YouTube</title>
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <style>html,body{margin:0;height:100%%;background:#000}#v{width:100%%;height:100%%}</style><div id="v"></div>
@@ -63,14 +70,14 @@ var tocador = null, erro = 0;
 function onYouTubeIframeAPIReady() {
   tocador = new YT.Player("v", {width: "100%%", height: "100%%", videoId: %(video)s,
     playerVars: {autoplay: 1, playsinline: 1, rel: 0, hl: "pt", origin: location.origin},
-    events: {onReady: function (e) { e.target.setVolume(100); e.target.playVideo(); },
+    events: {onReady: function (e) { e.target.unMute(); e.target.setVolume(%(volume)d); e.target.playVideo(); },
              onError: function (e) { erro = e.data; }}});
 }
 function contar() {
   var t = tocador && tocador.getPlayerState ? tocador : null;
   fetch(location.pathname, {method: "POST", body: JSON.stringify({
     estado: t ? t.getPlayerState() : -2, tempo: t ? t.getCurrentTime() || 0 : 0,
-    duracao: t ? t.getDuration() || 0 : 0, erro: erro})
+    duracao: t ? t.getDuration() || 0 : 0, erro: erro, volume: t ? t.getVolume() : 0})
   }).then(function (r) { return r.json(); }).then(function (ordens) {
     ordens.forEach(function (o) {
       if (!t) return;
@@ -155,10 +162,11 @@ class Tocador:
 
     def __init__(self, video, pai=None, ao_fechar=None):
         self.video, self.no_site, self.recado = video, False, ""
+        self.volume = 0                  # o que a página informou; zero é desconhecido
         self.estado = self._novo()
         self._ordens = collections.deque()
         caminho, dono = "/" + secrets.token_hex(16), self
-        pagina = (PAGINA % {"video": json.dumps(video)}).encode("utf-8")
+        pagina = (PAGINA % {"video": json.dumps(video), "volume": BAIXINHO}).encode("utf-8")
 
         class Atender(BaseHTTPRequestHandler):
             def log_message(self, *a):
@@ -185,6 +193,7 @@ class Tocador:
                 try:
                     d = json.loads(self.rfile.read(min(4096, int(self.headers["Content-Length"]))))
                     if not dono.no_site:
+                        dono.volume = float(d.get("volume") or 0)
                         dono.estado = {c: float(d[c] or 0) for c in ("estado", "tempo", "duracao", "erro")}
                 except (ValueError, KeyError, TypeError):
                     pass
@@ -210,9 +219,16 @@ class Tocador:
     def _novo():
         return {"estado": -2, "tempo": 0, "duracao": 0, "erro": 0}
 
+    def ganho(self):
+        """Quanto aumentar o som capturado para compensar o volume baixo da página.
+
+        A página toca quase muda, e a pessoa ouve a transmissão que volta do servidor. Assim
+        o volume da sala e o volume para ela ficam separados."""
+        return min(100.0, 100.0 / self.volume) if self.volume >= 1 else 1.0
+
     def ir_ao_site(self):
         """Troca o tocador incorporado pela página do vídeo em youtube.com."""
-        self.no_site, self.estado = True, self._novo()
+        self.no_site, self.estado, self.volume = True, self._novo(), 0
         self.janela.abrir("https://www.youtube.com/watch?v=" + self.video)
 
     def contou(self, texto):
@@ -225,7 +241,7 @@ class Tocador:
             if d["video"] and d["video"] != self.video:
                 self.estado = {**self.estado, "estado": self.FIM, "duracao": self.estado["duracao"] or 1}
                 return
-            self.recado = str(d["recado"])
+            self.recado, self.volume = str(d["recado"]), float(d.get("volume") or 0)
             novo = {"estado": float(d["estado"]), "erro": 0}
             if not d["anuncio"]:                 # durante um anúncio, o tempo da música fica parado
                 novo.update(tempo=float(d["tempo"]), duracao=float(d["duracao"]))

@@ -864,7 +864,7 @@ class Preferencias(wx.Dialog):
             self._caixa(f, chave, rotulo)
 
     def conexao(self, p, f):
-        self._caixa(f, "atualizar_sozinho", "&Baixar sozinho as versões novas do programa")
+        self._caixa(f, "atualizar_sozinho", "Atualização automática: &baixar sozinho as versões novas do programa")
         self._caixa(f, "conectar_ultimo", "Conectar ao ú&ltimo servidor ao iniciar")
         self._caixa(f, "reconectar", "&Reconectar se a conexão cair")
         self._caixa(f, "entrar_raiz", "Entrar no canal &principal ao conectar")
@@ -1261,7 +1261,7 @@ class DialogoYoutube(Dialogo):
 class ListaTransmissao(wx.ListBox):
     """O que está sendo transmitido. Setas para cima e para baixo andam nos itens;
     para a esquerda e a direita mudam o valor; Enter aciona. Control com seta para cima
-    ou para baixo muda o volume de qualquer linha."""
+    ou para baixo muda o volume na sala de qualquer linha, e com Shift junto, o volume para mim."""
 
     def __init__(self, pai, dono):
         super().__init__(pai, style=wx.LB_SINGLE | wx.WANTS_CHARS)
@@ -1299,7 +1299,8 @@ class ListaTransmissao(wx.ListBox):
         if k in (wx.WXK_LEFT, wx.WXK_RIGHT) and not e.AltDown():
             self.dono.transmissao_ajustar(self.atual(), 1 if k == wx.WXK_RIGHT else -1, e.ControlDown())
         elif k in (wx.WXK_UP, wx.WXK_DOWN) and e.ControlDown():
-            self.dono.transmissao_ajustar("volume", 1 if k == wx.WXK_UP else -1, False)
+            self.dono.transmissao_ajustar("volume_eu" if e.ShiftDown() else "volume", 1 if k == wx.WXK_UP else -1,
+                                          False)
         elif k in (wx.WXK_RETURN, wx.WXK_NUMPAD_ENTER, wx.WXK_SPACE):
             self.dono.transmissao_acionar(self.atual())
         elif k == wx.WXK_TAB:

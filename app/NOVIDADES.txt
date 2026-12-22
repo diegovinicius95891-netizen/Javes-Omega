@@ -1,3 +1,15 @@
+JAVES_ÔMEGA 1.3.0
+
+DOIS VOLUMES NA TRANSMISSÃO
+A lista da transmissão agora tem Volume na sala, que é o que os outros ouvem, e Volume para mim, que é o que você ouve. Um não mexe no outro. Vale para o YouTube, o SoundCloud e os arquivos.
+Ao transmitir o áudio do computador ou o navegador, você não ouve mais a música repetida com atraso.
+
+FÓRUM DA AUDIO GAMES BRASIL
+A guia nova Fórum mostra as categorias, os tópicos e as mensagens. Enter abre e Backspace volta. O botão no fim da guia responde ou cria um tópico, com a tua conta do Clube AGB.
+
+ATUALIZAÇÃO AUTOMÁTICA
+No menu Ajuda dá para marcar ou desmarcar a atualização automática.
+
 JAVES_ÔMEGA 1.2.0
 
 MÚSICA

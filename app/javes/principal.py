@@ -14,7 +14,7 @@ from datetime import datetime
 
 import wx
 
-from . import NOME, VERSAO, atualizador, captura, dialogos as D, historico, pastas, tocador, ttfile, youtube
+from . import NOME, VERSAO, atualizador, captura, dialogos as D, forum, historico, pastas, tocador, ttfile, youtube
 from .config import CATEGORIA_DO_EVENTO, PASTA
 from .fala import Fala
 from .nucleo import IGNORAR, Nucleo, T, erro_texto, foto, para_volume, partes_de_texto, tamanho_legivel
@@ -41,7 +41,7 @@ COMANDOS = [
     ("C&liente", "J&anelas e guias", "proxima_janela", "&Próxima janela do cliente", "Ctrl+Tab", False),
     ("C&liente", "J&anelas e guias", "janela_anterior", "Janela &anterior do cliente", "Ctrl+Shift+Tab", False),
     ("C&liente", "J&anelas e guias", "fechar_janela", "&Fechar esta janela do cliente", "Ctrl+W", False),
-    ("C&liente", "J&anelas e guias", "guia:1", "Próxima &guia: Chat, Arquivos, Mídia", "Ctrl+PgDn", False),
+    ("C&liente", "J&anelas e guias", "guia:1", "Próxima &guia: Chat, Arquivos, Mídia, Fórum", "Ctrl+PgDn", False),
     ("C&liente", "J&anelas e guias", "guia:-1", "G&uia anterior", "Ctrl+PgUp", False),
     ("C&liente", "", "preferencias", "&Preferências...", "F4", False),
     ("C&liente", "Configuração de &som", "atualizar_som", "&Atualizar dispositivos de som", "", False),
@@ -115,6 +115,7 @@ COMANDOS = [
     ("Transmitir (&Y)", "", "atualizar_yt", "Atualizar o &buscador do YouTube", "", False),
     ("A&juda", "", "ajuda", "&Manual", "F1", False),
     ("A&juda", "", "novidades_ajuda", "&Novidades desta versão", "", False),
+    ("A&juda", "", "atualizacao_automatica", "Atualização a&utomática", "", True),
     ("A&juda", "", "procurar_atualizacao", "Procurar &atualizações...", "", False),
     ("A&juda", "", "sobre", "&Sobre", "", False),
 ]
@@ -247,7 +248,8 @@ class Principal(wx.Frame):
                              ("pergunta", self.status_modo & MODO == 2), ("ouvir_me", c["ouvir_a_mim"]),
                              ("ptt", c["ptt_ativo"]), ("ativacao", self.n.tem(F.CLIENT_SNDINPUT_VOICEACTIVATED)),
                              ("fala", c["fala_ativa"]), ("sons", c["sons_ativos"]),
-                             ("mudo_todos", self.n.tem(F.CLIENT_SNDOUTPUT_MUTE)), ("nao_perturbe", self.np is not None)):
+                             ("mudo_todos", self.n.tem(F.CLIENT_SNDOUTPUT_MUTE)), ("nao_perturbe", self.np is not None),
+                             ("atualizacao_automatica", c["atualizar_sozinho"])):
             m[ident].Check(valor)
         tipo, uid = self.selecionado() if self.itens else (None, 0)
         u = self.usuarios.get(uid) if tipo == "u" else None
@@ -283,6 +285,7 @@ class Principal(wx.Frame):
         self._guia_chat()
         self._guia_arquivos()
         self._guia_midia()
+        self._guia_forum()
         geral = wx.BoxSizer(wx.HORIZONTAL)
         geral.Add(esq.s, 2, wx.EXPAND)
         geral.Add(self.guias, 3, D.BORDA, 4)
@@ -331,14 +334,35 @@ class Principal(wx.Frame):
         f.botao("Pa&rar", lambda: self.parar_midia())
         self.midia_info = f.texto("&Informações da mídia:", "Nenhuma mídia tocando", leitura=True)
         self.midia_posicao = f.nivel("&Posição, em por cento:", 0)
-        self.midia_volume = f.nivel("&Volume da transmissão (50 é o normal):", self.cfg["midia_volume"])
+        self.midia_volume = f.nivel("&Volume da transmissão na sala (50 é o normal):", self.cfg["midia_volume"])
+        self.midia_volume_eu = f.nivel("Volume da transmissão para &mim (50 é o normal):", self.cfg["midia_volume_eu"])
         self.midia_repetir = f.caixa("Repe&tir ao terminar", self.cfg["midia_repetir"])
         p.SetSizer(f.s)
         self.midia_posicao.Bind(wx.EVT_SLIDER, lambda e: self.mudar_posicao())
         self.midia_volume.Bind(wx.EVT_SLIDER, lambda e: self.mudar_volume_midia())
+        self.midia_volume_eu.Bind(wx.EVT_SLIDER, lambda e: self.mudar_volume_eu())
         self.midia_repetir.Bind(wx.EVT_CHECKBOX, lambda e: self.cfg.__setitem__(
             "midia_repetir", self.midia_repetir.Value))
         self.guias.AddPage(p, "Mídia")
+
+    def _guia_forum(self):
+        p = wx.Panel(self.guias)
+        f = D.Formulario(p, letras=False)
+        self.forum_onde = f.texto("Onde você está no fórum:", "Categorias", leitura=True)
+        self.forum_lista = f.rotulado("Fórum. Enter abre, Backspace volta:", lambda: wx.ListBox(
+            p, style=wx.LB_SINGLE | wx.WANTS_CHARS))
+        f.s.GetItem(self.forum_lista).SetProportion(1)
+        f.botao("Voltar", self.forum_voltar)
+        f.botao("Atualizar", self.forum_abrir)
+        self.forum_botao = f.botao("Abrir o fórum", self.forum_participar)
+        p.SetSizer(f.s)
+        self.guias.AddPage(p, "Fórum")
+        # cada nível guarda (tipo, título, endereço, número) e a posição de onde a pessoa saiu
+        self.forum_pilha, self.forum_itens, self.forum_pedido = [("categorias", "Categorias", "", 0)], None, 0
+        self.forum_posicoes, self.forum_janela = [0], None
+        self.forum_lista.Bind(wx.EVT_KEY_DOWN, self.ao_teclar_forum)
+        self.forum_lista.Bind(wx.EVT_LISTBOX_DCLICK, lambda e: self.forum_entrar())
+        self.guias.Bind(wx.EVT_NOTEBOOK_PAGE_CHANGED, self.ao_trocar_guia)
 
     # ================================================================ utilidades
     def ao_iniciar(self):
@@ -610,6 +634,7 @@ class Principal(wx.Frame):
         if self.grupo.pronta and self.na_frente() and self.passos % 15 == 0:
             self._oferecer_reinicio()
         self._acompanhar_tocador()
+        self._volume_proprio()
         if self.reconectar_em:
             self.reconectar_em -= 1
             if not self.reconectar_em:
@@ -1341,6 +1366,7 @@ class Principal(wx.Frame):
             return False
         self.midia = {"tipo": tipo, "titulo": titulo, "endereco": endereco,
                       "pausado": False, "duracao": 0, "posicao": 0}
+        self._volume_proprio()
         self.status_modo = self.status_modo & ~MIDIA_PAUSADA | TX_MIDIA
         self.enviar_status()
         self._mostrar_midia()
@@ -1405,7 +1431,7 @@ class Principal(wx.Frame):
         """A lista só existe na tela enquanto há uma transmissão, ou uma música sendo baixada."""
         linhas = []
         if self.midia:
-            linhas = ["titulo", "volume", "microfone"]
+            linhas = ["titulo", "volume", "volume_eu", "microfone"]
             if self.midia["tipo"] == "pc":
                 if self.midia.get("programa"):
                     linhas += ["programa", "trocar", "atualizar"]
@@ -1449,7 +1475,13 @@ class Principal(wx.Frame):
             return ("Tempo: %s de %s. Seta esquerda ou direita volta ou avança 10 segundos, com Control 1 minuto"
                     % (youtube.tempo(m["posicao"] // 1000), youtube.tempo(m["duracao"] // 1000)))
         if linha == "volume":
-            return "Volume: %d por cento. Seta esquerda diminui, seta direita aumenta" % self.midia_volume.Value
+            return ("Volume na sala: %d por cento. Seta esquerda diminui, seta direita aumenta"
+                    % self.midia_volume.Value)
+        if linha == "volume_eu":
+            if m["tipo"] == "pc":
+                return "Volume para mim: use o controle de volume do programa que está tocando"
+            return ("Volume para mim: %d por cento. Seta esquerda diminui, seta direita aumenta"
+                    % self.midia_volume_eu.Value)
         if linha == "microfone":
             return "Microfone: %s. Seta esquerda fecha, seta direita abre" % self._texto_microfone()
         if linha == "programa":
@@ -1478,7 +1510,13 @@ class Principal(wx.Frame):
         elif linha == "volume":
             self.midia_volume.Value = max(0, min(100, self.midia_volume.Value + 5 * sentido))
             self.mudar_volume_midia()
-            self._responder_lista("%d por cento" % self.midia_volume.Value)
+            self._responder_lista("%d por cento na sala" % self.midia_volume.Value)
+        elif linha == "volume_eu" and m["tipo"] == "pc":
+            self.fala.dizer("Use o controle de volume do programa que está tocando", True)
+        elif linha == "volume_eu":
+            self.midia_volume_eu.Value = max(0, min(100, self.midia_volume_eu.Value + 5 * sentido))
+            self.mudar_volume_eu()
+            self._responder_lista("%d por cento para mim" % self.midia_volume_eu.Value)
         elif linha == "microfone":
             self.abrir_microfone(sentido > 0)
         elif linha == "programa" and self.programas:
@@ -1745,6 +1783,7 @@ class Principal(wx.Frame):
                 self.problema("Não consegui capturar o som: " + erro)
                 return
             vivo = captura.AoVivo(fonte)
+            vivo.ganho = t.ganho
             self.tocador = None                # iniciar_midia fecha o que estava aberto
             if self.iniciar_midia("tocador", vivo.endereco, t.titulo):
                 self.tocador, self.ao_vivo = t, vivo
@@ -1869,6 +1908,131 @@ class Principal(wx.Frame):
         if self.midia and self.midia["duracao"]:
             alvo = self.midia["duracao"] * self.midia_posicao.Value // 100
             self._ir_para(alvo)
+
+    # ---- guia Fórum
+    def ao_trocar_guia(self, e):
+        e.Skip()
+        if e.GetEventObject() is self.guias and e.GetSelection() == 3 and self.forum_itens is None:
+            self.forum_abrir()
+
+    def ao_teclar_forum(self, e):
+        k = e.GetKeyCode()
+        if k in (wx.WXK_RETURN, wx.WXK_NUMPAD_ENTER):
+            self.forum_entrar()
+        elif k == wx.WXK_BACK:
+            self.forum_voltar()
+        elif k == ord("C") and e.ControlDown():
+            item = self._item_forum()
+            if item:
+                D.copiar(item.get("corpo") or item["texto"])
+        elif k == wx.WXK_TAB and not e.ControlDown():
+            self.forum_lista.Navigate(wx.NavigationKeyEvent.IsBackward if e.ShiftDown()
+                                      else wx.NavigationKeyEvent.IsForward)
+        else:
+            e.Skip()
+
+    def _item_forum(self):
+        n = self.forum_lista.GetSelection()
+        return self.forum_itens[n] if self.forum_itens and 0 <= n < len(self.forum_itens) else None
+
+    def forum_abrir(self):
+        """Lê a página do nível atual sem travar a janela."""
+        tipo, titulo, endereco, _ = self.forum_pilha[-1]
+        self.forum_pedido += 1
+        pedido = self.forum_pedido
+        self.forum_itens = self.forum_itens or []
+        self.fala.dizer("Abrindo " + titulo)
+
+        def rodar():
+            itens, erro = [], ""
+            try:
+                itens = forum.categorias() if tipo == "categorias" else getattr(forum, tipo)(endereco)
+            except forum.ErroForum as e:
+                erro = str(e)
+            except Exception as e:
+                logging.exception("Falha ao ler o fórum")
+                erro = "Erro inesperado: %s" % e
+            wx.CallAfter(chegou, itens, erro)
+
+        def chegou(itens, erro):
+            if pedido != self.forum_pedido or not self:
+                return                       # a pessoa já foi para outro lugar
+            if erro:
+                self.forum_itens = None if len(self.forum_pilha) == 1 else []
+                self.fala.dizer(erro)
+            else:
+                self.forum_itens = itens
+            vazio = erro or {"topicos": "Ainda não há tópicos nesta categoria",
+                             "mensagens": "Este tópico não tem mensagens públicas"}.get(tipo, "Nada por aqui")
+            self.forum_onde.ChangeValue(titulo)
+            self.forum_botao.SetLabel({"topicos": "Criar tópico nesta categoria",
+                                       "mensagens": "Responder neste tópico"}.get(tipo, "Abrir o fórum"))
+            self.forum_lista.Set([i["texto"] for i in itens] or [vazio])
+            self.forum_lista.SetSelection(min(self.forum_posicoes[-1], self.forum_lista.Count - 1))
+            if not erro:
+                nome = {"categorias": "categorias", "topicos": "tópicos", "mensagens": "mensagens"}[tipo]
+                self.fala.dizer("%s, %d %s" % (titulo, len(itens), nome[:-1] if len(itens) == 1 else nome)
+                                if itens else vazio)
+        threading.Thread(target=rodar, daemon=True).start()
+
+    def forum_entrar(self):
+        item = self._item_forum()
+        if not item:
+            return
+        tipo = self.forum_pilha[-1][0]
+        if tipo == "mensagens":
+            self._informar("%s, de %s" % (item["titulo"], item["autor"]), item["corpo"])
+            return
+        self.forum_posicoes[-1] = self.forum_lista.GetSelection()
+        self.forum_pilha.append(("topicos" if tipo == "categorias" else "mensagens",
+                                 item["titulo"], item["endereco"], item["id"]))
+        self.forum_posicoes.append(0)
+        self.forum_abrir()
+
+    def forum_voltar(self):
+        if len(self.forum_pilha) == 1:
+            self.fala.dizer("Você já está nas categorias")
+            return
+        self.forum_pilha.pop()
+        self.forum_posicoes.pop()
+        self.forum_lista.SetFocus()
+        self.forum_abrir()
+
+    def forum_participar(self):
+        """Abre a página do fórum no próprio programa. O login é feito lá, pela pessoa."""
+        tipo, _, _, numero = self.forum_pilha[-1]
+        endereco = forum.para_participar(tipo, numero)
+        if not tocador.disponivel():
+            webbrowser.open(endereco)
+            return
+        if self.forum_janela:
+            self.forum_janela.web.LoadURL(endereco)
+            self.forum_janela.Raise()
+            return
+
+        def fechou():
+            self.forum_janela = None
+            wx.CallAfter(self.forum_abrir)
+        self.forum_janela = forum.JanelaForum(self, endereco, fechou)
+
+    def mudar_volume_eu(self):
+        self.cfg["midia_volume_eu"] = self.midia_volume_eu.Value
+        self._volume_proprio()
+
+    def _volume_proprio(self):
+        """Quanto eu ouço da minha transmissão, que volta para mim pelo servidor.
+
+        No áudio do computador eu já ouço o próprio programa, então a volta fica muda."""
+        if not self.midia or not self.n.conectado():
+            return
+        eu = self.n.getMyUserID()
+        quero = 0 if self.midia["tipo"] == "pc" else para_volume(self.midia_volume_eu.Value)
+        u = self.n.getUser(eu)
+        if u.nVolumeMediaFile != quero:
+            T._SetUserVolume(self.n._tt, eu, S.STREAMTYPE_MEDIAFILE_AUDIO, quero)
+        if self.midia["tipo"] != "pc" and not u.uLocalSubscriptions & 0x100 and not self.midia.get("assinou"):
+            self.midia["assinou"] = True
+            self.n.doSubscribe(eu, 0x100)
 
     def mudar_volume_midia(self):
         self.cfg["midia_volume"] = self.midia_volume.Value
@@ -2609,6 +2773,13 @@ class Principal(wx.Frame):
 
     def cmd_novidades_ajuda(self):
         self._informar("Novidades", atualizador.novidades())
+
+    def cmd_atualizacao_automatica(self):
+        ligar = self.cfg["atualizar_sozinho"] = not self.cfg["atualizar_sozinho"]
+        self.cfg.salvar()
+        self.opcao("Atualização automática %s" % ("ligada" if ligar else "desligada"))
+        if ligar and pastas.BASE:
+            self.atualizar_programa()
 
     def cmd_procurar_atualizacao(self):
         if self.grupo.pronta:
