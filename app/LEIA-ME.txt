@@ -45,7 +45,7 @@ Quem é administrador e intercepta mensagens privadas continua vendo essas na gu
 
 FÓRUM
 A guia Fórum mostra o fórum da Audio Games Brasil. Enter abre a categoria, o tópico ou a mensagem inteira. Backspace volta. Control C copia. Para ler não precisa de conta, e aparece só o que é público.
-Para responder ou criar um tópico, use o botão no fim da guia. Ele abre a página do fórum dentro do programa, e você entra com a conta do Clube AGB nela. O programa não vê nem guarda a tua senha. Ao fechar a janela, a lista é atualizada.
+Para responder ou criar um tópico, use o botão no fim da guia. Ele abre a página do fórum dentro do programa, e você entra com a conta do Clube AGB nela. Ao criar um tópico, escolha a categoria na própria página. O programa não vê nem guarda a tua senha. Ao fechar a janela, a lista é atualizada.
 
 VÁRIAS JANELAS DO CLIENTE
 Control N abre outra janela do cliente, para ficar em mais de um servidor ao mesmo tempo. Control Tab e Control Shift Tab alternam entre elas, e Control W fecha a que está na frente. Alt F4 sai do programa inteiro.

@@ -1965,7 +1965,7 @@ class Principal(wx.Frame):
             vazio = erro or {"topicos": "Ainda não há tópicos nesta categoria",
                              "mensagens": "Este tópico não tem mensagens públicas"}.get(tipo, "Nada por aqui")
             self.forum_onde.ChangeValue(titulo)
-            self.forum_botao.SetLabel({"topicos": "Criar tópico nesta categoria",
+            self.forum_botao.SetLabel({"topicos": "Criar tópico",
                                        "mensagens": "Responder neste tópico"}.get(tipo, "Abrir o fórum"))
             self.forum_lista.Set([i["texto"] for i in itens] or [vazio])
             self.forum_lista.SetSelection(min(self.forum_posicoes[-1], self.forum_lista.Count - 1))
