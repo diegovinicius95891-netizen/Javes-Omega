@@ -1,4 +1,4 @@
-﻿JAVES_ÔMEGA 1.0.0
+﻿JAVES_ÔMEGA 1.1.0
 Cliente alternativo para servidores TeamTalk, em Python, para Windows de 64 bits.
 
 INSTALAR
@@ -17,7 +17,7 @@ Aperte F2. Use Novo servidor, Importar arquivo .tt ou Importar de outro TeamTalk
 Aperte F4 para as preferências: apelido, microfone, sons, fala e atalhos.
 
 A JANELA, NA ORDEM DO TAB
-Lista de canais, volume principal, ganho do microfone, nível de ativação de voz (só com a ativação por voz ligada), a lista da transmissão (só enquanto você transmite) e as guias Chat, Arquivos e Mídia. Control Tab troca de guia.
+Lista de canais, volume principal, ganho do microfone, nível de ativação de voz (só com a ativação por voz ligada), a lista da transmissão (só enquanto você transmite) e as guias Chat, Arquivos e Mídia. Control Page Down e Control Page Up trocam de guia. Com uma janela só do cliente, Control Tab também troca.
 Em todos os controles de volume, seta para baixo diminui e seta para cima aumenta.
 Na lista de canais, Enter em um canal entra nele. Enter no canal em que você já está sai dele. Enter em um usuário abre a conversa privada. A tecla Aplicações abre as opções do item.
 No histórico do chat, Enter em uma linha com link abre o link. Control C copia a linha.
@@ -35,12 +35,25 @@ USUÁRIOS ONLINE E MOVER
 Control Shift U mostra todos os usuários do servidor, com apelido, conta e status. Enter manda mensagem. A tecla Aplicações abre as opções: volume, mudo, informações, operador, mover, chutar e banir, do canal ou do servidor. Só aparecem as opções que você tem direito de usar com aquela pessoa.
 Control Alt X move várias pessoas de uma vez. Marque com Espaço, aperte Tab, escolha o canal e use o botão Mover. Há botões para selecionar todos da sala em que você está, ou todos do servidor.
 
+MENSAGENS PRIVADAS
+A janela da conversa mostra também as mensagens antigas, mandadas e recebidas, mesmo de outros dias. Mostra até 200. Elas não aparecem na guia Chat. Para procurar em todas, use Control F.
+A conversa é reconhecida pelo apelido e pela conta da pessoa. Se ela mudar o apelido, começa uma conversa nova, e a antiga continua no histórico.
+Com o histórico desligado, a conversa só dura até você fechar o programa.
+Quem é administrador e intercepta mensagens privadas continua vendo essas na guia Chat, porque o TeamTalk não informa para quem elas eram.
+
+VÁRIAS JANELAS DO CLIENTE
+Control N abre outra janela do cliente, para ficar em mais de um servidor ao mesmo tempo. Control Tab e Control Shift Tab alternam entre elas, e Control W fecha a que está na frente. Alt F4 sai do programa inteiro.
+O microfone só funciona na janela que está na frente. As outras continuam ouvindo e transmitindo música, e os avisos delas começam com o nome do servidor.
+
 NÃO PERTURBE
-Control Shift N ativa e desativa. Em Preferências, guia Não perturbe, você escolhe a mensagem de status, a resposta automática e o que quer receber em cada situação. A resposta automática vai no máximo uma vez a cada 10 minutos para a mesma pessoa. As mensagens que chegam continuam no histórico do chat.
+Control Shift N ativa e desativa. Em Preferências, guia Não perturbe, você escolhe a mensagem de status, a resposta automática e o que quer receber em cada situação. A resposta automática vai no máximo uma vez a cada 10 minutos para a mesma pessoa. As mensagens que chegam ficam guardadas na conversa com a pessoa.
 
 ATALHOS PRINCIPAIS
 F2 conectar ou desconectar
 F4 preferências
+Control N nova janela do cliente
+Control Tab e Control Shift Tab, próxima janela e janela anterior
+Control W fechar a janela do cliente
 F5 apelido
 F6 status
 Control Shift T pressionar para falar. Na primeira vez, ele pede a tecla

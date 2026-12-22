@@ -37,6 +37,12 @@ PERMISSOES = [(0x1, "&Voz", "Q"), (0x2, "V&ídeo", "W"), (0x10, "Área de &traba
 # menu, submenu, id, texto, atalho, marcável. Depois dos dois-pontos do id vai o argumento.
 COMANDOS = [
     ("C&liente", "", "conectar", "&Conectar ou desconectar...", "F2", False),
+    ("C&liente", "", "nova_janela", "Nova &janela do cliente", "Ctrl+N", False),
+    ("C&liente", "J&anelas e guias", "proxima_janela", "&Próxima janela do cliente", "Ctrl+Tab", False),
+    ("C&liente", "J&anelas e guias", "janela_anterior", "Janela &anterior do cliente", "Ctrl+Shift+Tab", False),
+    ("C&liente", "J&anelas e guias", "fechar_janela", "&Fechar esta janela do cliente", "Ctrl+W", False),
+    ("C&liente", "J&anelas e guias", "guia:1", "Próxima &guia: Chat, Arquivos, Mídia", "Ctrl+PgDn", False),
+    ("C&liente", "J&anelas e guias", "guia:-1", "G&uia anterior", "Ctrl+PgUp", False),
     ("C&liente", "", "preferencias", "&Preferências...", "F4", False),
     ("C&liente", "Configuração de &som", "atualizar_som", "&Atualizar dispositivos de som", "", False),
     ("C&liente", "Configuração de &som", "eco", "Cancelamento de &eco", "", True),
@@ -131,11 +137,28 @@ def segundos_parado():
     return ((ctypes.windll.kernel32.GetTickCount() - i.quando) & 0xFFFFFFFF) / 1000
 
 
+class Grupo:
+    """O que as janelas do cliente dividem. Só uma aparece por vez, e só ela usa o microfone."""
+
+    def __init__(self):
+        self.janelas, self.atual = [], None
+        self.atualizando = False
+        self.pronta = ""                 # versão nova já baixada, esperando reiniciar
+        self.reiniciar = False
+
+
 class Principal(wx.Frame):
-    def __init__(self, cfg, abrir=None):
+    def __init__(self, cfg, abrir=None, grupo=None):
         super().__init__(None, title=NOME, size=(980, 680))
+        self.grupo = grupo or Grupo()
+        self.primeira = not self.grupo.janelas
+        self.grupo.janelas.append(self)
+        self.grupo.atual = self.grupo.atual or self
+        self.foco = None                 # onde a pessoa estava, para voltar ao mesmo lugar
+        self.conversas = {}              # (apelido, conta) -> mensagens privadas desde que o programa abriu
         self.cfg, self.abrir_ao_iniciar = cfg, abrir
         self.fala = Fala(cfg)
+        self.fala.prefixo = lambda: "" if self.na_frente() else self._nome_curto() + ": "
         self.n = Nucleo(cfg)
         self._zerar()
         self.servidor = None
@@ -150,9 +173,6 @@ class Principal(wx.Frame):
         self.tocador = None              # tocador.Tocador, quando o YouTube não libera o download
         self.yt_navegador = False        # nesta sessão, a pessoa preferiu o navegador dela
         self.yt_recusou = False          # nesta sessão, o YouTube já recusou um download
-        self.atualizando = False
-        self.pronta = ""                 # versão nova já baixada, esperando reiniciar
-        self.reiniciar = False
         self.passos = 0
         self.baixa = None                # {"titulo", "por"}, enquanto uma música é baixada
         self.np = None                   # status anterior, enquanto o não perturbe está ativado
@@ -324,6 +344,9 @@ class Principal(wx.Frame):
 
     # ================================================================ utilidades
     def ao_iniciar(self):
+        if not self.primeira:
+            self.cmd_conectar()
+            return
         atualizador.abriu_bem()
         self._oferecer_novidades()
         if self.cfg.aviso:
@@ -584,9 +607,9 @@ class Principal(wx.Frame):
 
     def ao_segundo(self, _):
         self.passos += 1
-        if self.cfg["atualizar_sozinho"] and self.passos % 10800 == 8 and pastas.BASE:
+        if self is self.grupo.janelas[0] and self.cfg["atualizar_sozinho"] and self.passos % 10800 == 8 and pastas.BASE:
             self.atualizar_programa()
-        if self.pronta and self.passos % 15 == 0:
+        if self.grupo.pronta and self.na_frente() and self.passos % 15 == 0:
             self._oferecer_reinicio()
         self._acompanhar_tocador()
         if self.reconectar_em:
@@ -601,7 +624,7 @@ class Principal(wx.Frame):
 
     def _verificar_ptt(self):
         c = self.cfg
-        if not c["ptt_ativo"] or not c["ptt_teclas"]:
+        if not c["ptt_ativo"] or not c["ptt_teclas"] or not self.na_frente():
             return
         apertado = all(D.tecla_apertada(v) for v in c["ptt_teclas"])
         if apertado == self.ptt_apertado:
@@ -627,7 +650,7 @@ class Principal(wx.Frame):
     def _aplicar_voz(self):
         """Junta a tecla de falar, a ativação por voz e o microfone da transmissão."""
         self.n.enableVoiceTransmission(bool(self.meu_canal) and (self.ptt_ligado or self.mic_tx is True))
-        quer = self.cfg["ativacao_voz"] and self.mic_tx is not False
+        quer = self.cfg["ativacao_voz"] and self.mic_tx is not False and self.na_frente()
         if quer != self.n.tem(F.CLIENT_SNDINPUT_VOICEACTIVATED):
             T._EnableVoiceActivation(self.n._tt, quer)
 
@@ -881,6 +904,7 @@ class Principal(wx.Frame):
             self._moveu(dados, erro_texto(codigo, original))
             return
         if tipo == "login" and codigo == 2002:
+            self.trazer()
             self.problema(erro_texto(codigo))
             s = self.servidor
             usuario = D.pedir_texto(self, "Nome de usuário ou senha incorretos.\nNome de usuário:", "Entrar", s["usuario"])
@@ -911,7 +935,80 @@ class Principal(wx.Frame):
             if self.meu_canal in self.canais and self.canais[self.meu_canal].nParentID:
                 partes.append(self.nome_canal(self.meu_canal))
             partes.append(self.n.getServerProperties().szServerName)
-        self.SetTitle(" - ".join(partes + [NOME]))
+        nome = NOME
+        if len(self.grupo.janelas) > 1:
+            nome += ", janela %d de %d" % (self.grupo.janelas.index(self) + 1, len(self.grupo.janelas))
+        self.SetTitle(" - ".join(partes + [nome]))
+
+    # ---- várias janelas do cliente
+    def na_frente(self):
+        return self.grupo.atual is self
+
+    def _nome_curto(self):
+        if self.servidor and self.n.conectado():
+            return self.n.getServerProperties().szServerName or self.servidor["nome"]
+        return "Janela %d" % (self.grupo.janelas.index(self) + 1 if self in self.grupo.janelas else 0)
+
+    def trazer(self):
+        """Mostra esta janela no lugar da que está na frente e passa o microfone para ela."""
+        antes = self.grupo.atual
+        if antes is self:
+            self.Raise()
+            return
+        if antes:
+            foco = wx.Window.FindFocus()
+            if foco and foco.GetTopLevelParent() is antes:
+                antes.foco = foco
+            if antes.IsMaximized():
+                self.Maximize()
+            else:
+                self.SetRect(antes.GetRect())
+        self.grupo.atual = self
+        if antes and antes in self.grupo.janelas:
+            antes.ptt_apertado = False
+            antes._transmitir_voz(False)
+            antes._aplicar_voz()
+        self._aplicar_voz()
+        self._mostrar_nivel()
+        self._marcar_menus()
+        self.Show()
+        self.Raise()
+        (self.foco or self.arvore).SetFocus()
+        if antes:
+            antes.Hide()
+
+    def cmd_nova_janela(self):
+        nova = Principal(self.cfg, grupo=self.grupo)
+        for j in self.grupo.janelas:
+            j._titulo()
+        nova.trazer()
+
+    def _trocar_janela(self, sentido):
+        js = self.grupo.janelas
+        if len(js) == 1:
+            self.guias.AdvanceSelection(sentido > 0)     # com uma janela só, troca de guia
+        else:
+            js[(js.index(self) + sentido) % len(js)].trazer()
+
+    def cmd_proxima_janela(self):
+        self._trocar_janela(1)
+
+    def cmd_janela_anterior(self):
+        self._trocar_janela(-1)
+
+    def cmd_guia(self, sentido):
+        self.guias.AdvanceSelection(int(sentido) > 0)
+
+    def cmd_fechar_janela(self):
+        js = self.grupo.janelas
+        if len(js) == 1:
+            self.problema("Só esta janela está aberta. Para sair do programa, use Alt F4")
+            return
+        if (self.midia or self.gravando) and not D.confirmar(
+                self, "Esta janela está transmitindo ou gravando. Fechar mesmo assim?"):
+            return
+        js[(js.index(self) + 1) % len(js)].trazer()
+        wx.CallAfter(self._encerrar)
 
     # ---- canais e usuários
     def _canal_mudou(self, canal):
@@ -1060,22 +1157,51 @@ class Principal(wx.Frame):
             if espiando and not meu:
                 self.registrar("Mensagem privada ou interceptada de %s: %s" % (de, texto))
                 return
-            self.registrar("Mensagem privada de %s: %s" % (de, texto))
-            self._historico("privada", "", de, texto)
+            pessoa = (autor.szNickname, autor.szUsername) if autor else (de, m.szFromUsername)
             self.n.tocar("msg_privada")
             self.fala.evento("msg_privada", "Mensagem privada de %s: %s" % (de, texto))
             if autor and not meu:
                 self._responder_sozinho(autor)
             if autor and (self.cfg["abrir_privada"] and self.recebe("msg_privada") or m.nFromUserID in self.privadas):
-                self.janela_privada(autor, focar=False).juntar("%s: %s" % (de, texto))
+                self.janela_privada(autor, focar=False)
+            self._guardar_privada(m.nFromUserID, pessoa, de, texto, False)
         elif m.nMsgType == tipos.MSGTYPE_BROADCAST:
             self._historico("global", "", de, texto)
             self.avisar_evento("msg_global", "Mensagem global de %s: %s" % (de, texto), "msg_global")
 
-    def _historico(self, tipo, canal, de, texto, para=""):
+    def _guardar_privada(self, uid, pessoa, nome, texto, minha):
+        """Põe a mensagem na janela da conversa, se estiver aberta, e no histórico."""
+        agora = datetime.now()
+        self.conversas.setdefault(pessoa, []).append((agora, texto, minha))
+        if uid in self.privadas:
+            self.privadas[uid].juntar(self._linha_privada(agora, texto, minha, nome))
+        eu = self.cfg["apelido"]
+        self._historico("privada", "", eu if minha else nome, texto, nome if minha else "", (*pessoa, minha))
+
+    def _linha_privada(self, quando, texto, minha, nome):
+        linha = "%s: %s" % ("Você" if minha else nome, " ".join(texto.splitlines()))
+        if quando.date() != datetime.now().date():
+            return linha + quando.strftime(", %d/%m/%Y %H:%M")
+        return linha + quando.strftime(", %H:%M") if self.cfg["mostrar_hora"] else linha
+
+    def _conversa(self, u):
+        """As mensagens já trocadas com a pessoa, também as de outros dias."""
+        pessoa, linhas = (u.szNickname, u.szUsername), self.conversas.get((u.szNickname, u.szUsername), [])
+        if self.servidor:
+            try:
+                salvas = historico.conversa(self.servidor, *pessoa)
+                # o que não foi salvo, porque o histórico estava desligado, vem da memória
+                tem = {(q.replace(microsecond=0), t, m) for q, t, m in salvas}
+                linhas = sorted(salvas + [i for i in linhas if (i[0].replace(microsecond=0), *i[1:]) not in tem],
+                                key=lambda i: i[0])
+            except OSError:
+                logging.exception("Não consegui ler o histórico")
+        return [self._linha_privada(q, t, m, self.nome(u)) for q, t, m in linhas]
+
+    def _historico(self, tipo, canal, de, texto, para="", pessoa=None):
         if self.cfg["salvar_historico"] and self.servidor:
             try:
-                historico.gravar(self.servidor, tipo, canal, de, texto, para)
+                historico.gravar(self.servidor, tipo, canal, de, texto, para, pessoa)
             except OSError as erro:
                 self.cfg["salvar_historico"] = False
                 self.registrar("Não consegui guardar o histórico, então desliguei essa opção: %s" % erro)
@@ -1098,10 +1224,8 @@ class Principal(wx.Frame):
             return False
         if not self.enviar_texto(texto, T.TextMsgType.MSGTYPE_USER, uid=uid):
             return False
-        eu, para = self.cfg["apelido"], self.nome(self.usuarios[uid])
-        if uid in self.privadas:
-            self.privadas[uid].juntar("Você: " + texto)
-        self._historico("privada", "", eu, texto, para)
+        u = self.usuarios[uid]
+        self._guardar_privada(uid, (u.szNickname, u.szUsername), self.nome(u), texto, True)
         self.n.tocar("msg_privada_enviada")
         self.fala.evento("msg_enviada", "Mensagem enviada")
         return True
@@ -1110,7 +1234,8 @@ class Principal(wx.Frame):
         j = self.privadas.get(u.nUserID)
         if not j:
             j = self.privadas[u.nUserID] = D.JanelaPrivada(
-                self, u.nUserID, self.nome(u), self.enviar_privada, lambda uid: self.privadas.pop(uid, None))
+                self, u.nUserID, self.nome(u), self.enviar_privada, lambda uid: self.privadas.pop(uid, None),
+                self._conversa(u))
             j.Show() if focar else j.ShowWithoutActivating()
         if focar:
             j.Raise()
@@ -1483,7 +1608,8 @@ class Principal(wx.Frame):
                 return
             self.baixando = self.baixa = None
             if not erro and self.iniciar_midia("youtube", caminho, titulo):
-                youtube.limpar_cache(menos=caminho)
+                if not any(j.midia or j.baixa for j in self.grupo.janelas if j is not self):
+                    youtube.limpar_cache(menos=caminho)
             elif erro in (youtube.ROBO, youtube.RECUSOU) and self._tocar_no_tocador(item):
                 self.yt_recusou = True
             elif erro:
@@ -1510,6 +1636,9 @@ class Principal(wx.Frame):
         self.parar_midia(avisar=False)
         if self.yt_navegador or not tocador.disponivel():
             self._tocar_no_navegador(item["titulo"], video.group(1))
+            return True
+        if any(j.tocador for j in self.grupo.janelas):      # os dois sons sairiam misturados
+            self.problema("O tocador do YouTube já está em uso em outra janela do cliente. Pare lá primeiro")
             return True
         try:
             self.tocador = tocador.Tocador(video.group(1), self, lambda: wx.CallAfter(self._tocador_fechado))
@@ -1606,6 +1735,7 @@ class Principal(wx.Frame):
         """O YouTube quer uma confirmação. Quem responde é a pessoa, do jeito que preferir."""
         if self.tocador is not t:
             return
+        self.trazer()
         recado = " ".join(t.recado.split("\n")[0].split()).rstrip(".")
         with wx.MessageDialog(self, "O YouTube não tocou esta música%s.\n\nPosso abrir no teu navegador e "
                               "transmitir o som dele. Ou você pode entrar com a tua conta do YouTube na janela "
@@ -1762,6 +1892,10 @@ class Principal(wx.Frame):
             if d.ShowModal() != wx.ID_OK:
                 return
         self.cfg.salvar()
+        for j in self.grupo.janelas:
+            j._aplicar_preferencias(antes, som)
+
+    def _aplicar_preferencias(self, antes, som):
         c = self.cfg
         if any(antes[k] != c[k] for k in som):
             self.reiniciar_som()
@@ -1964,10 +2098,8 @@ class Principal(wx.Frame):
         self.np_avisados[autor.nUserID] = agora
         texto = self.cfg["np_resposta"].strip()
         if self.enviar_texto(texto, T.TextMsgType.MSGTYPE_USER, uid=autor.nUserID):
-            self.registrar("Resposta automática para %s: %s" % (self.nome(autor), texto))
-            self._historico("privada", "", self.cfg["apelido"], texto, self.nome(autor))
-            if autor.nUserID in self.privadas:
-                self.privadas[autor.nUserID].juntar("Você, resposta automática: " + texto)
+            self._guardar_privada(autor.nUserID, (autor.szNickname, autor.szUsername), self.nome(autor),
+                                  texto + " (resposta automática)", True)
 
     def _aplicar_mudo(self, uid):
         for tipo, categoria in ((S.STREAMTYPE_VOICE, "voz"), (S.STREAMTYPE_MEDIAFILE_AUDIO, "midia")):
@@ -2457,9 +2589,9 @@ class Principal(wx.Frame):
         self._informar("Novidades", atualizador.novidades())
 
     def cmd_procurar_atualizacao(self):
-        if self.pronta:
+        if self.grupo.pronta:
             self._oferecer_reinicio(True)
-        elif self.atualizando:
+        elif self.grupo.atualizando:
             self.problema("A atualização já está sendo baixada")
         else:
             self.fala.dizer("Procurando atualizações")
@@ -2467,9 +2599,9 @@ class Principal(wx.Frame):
 
     def atualizar_programa(self, pedida=False):
         """Procura e baixa em outra linha de execução. Sozinha, só fala quando há novidade."""
-        if self.atualizando or self.pronta:
+        if self.grupo.atualizando or self.grupo.pronta:
             return
-        self.atualizando = True
+        self.grupo.atualizando = True
 
         def rodar():
             versao, erro = "", ""
@@ -2487,13 +2619,13 @@ class Principal(wx.Frame):
             wx.CallAfter(terminou, versao, erro)
 
         def terminou(versao, erro):
-            self.atualizando = False
+            self.grupo.atualizando = False
             if erro:
                 logging.error("Atualização: %s", erro)
                 if pedida or versao:
                     self.problema("Não consegui atualizar. " + erro)
             elif versao:
-                self.pronta = versao
+                self.grupo.pronta = versao
                 self._oferecer_reinicio(pedida)
             elif pedida:
                 D.avisar(self, "Você já tem a versão mais nova, a %s." % VERSAO)
@@ -2501,22 +2633,31 @@ class Principal(wx.Frame):
 
     def _oferecer_reinicio(self, pedida=False):
         """Pergunta uma vez só, e nunca no meio de uma fala, transmissão ou janela aberta."""
-        if not pedida and (self.pronta == self.cfg.get("_oferecida") or self.midia or self.gravando or
+        if not pedida and (self.grupo.pronta == self.cfg.get("_oferecida") or self.midia or self.gravando or
                            self.tocador or self.baixa or self.ptt_ligado or not self.IsEnabled() or
                            not self.IsActive()):
             return
-        self.cfg["_oferecida"] = self.pronta
+        self.cfg["_oferecida"] = self.grupo.pronta
         if D.escolher_sim(self, "A versão %s já foi baixada. Reiniciar o %s agora para usar? Se preferir, "
-                          "ela entra sozinha na próxima vez que você abrir." % (self.pronta, NOME),
+                          "ela entra sozinha na próxima vez que você abrir." % (self.grupo.pronta, NOME),
                           "Atualização pronta", "&Reiniciar agora", "&Depois"):
-            self.reiniciar = True
+            self.grupo.reiniciar = True
             self.Close(True)
 
     # ================================================================ saída
     def ao_fechar(self, e):
-        if e.CanVeto() and self.cfg["confirmar_saida"] and not D.confirmar(self, "Sair do %s?" % NOME):
+        """Alt F4 sai do programa inteiro, com todas as janelas do cliente."""
+        quantas = len(self.grupo.janelas)
+        pergunta = "Sair do %s?" % NOME if quantas == 1 else \
+            "Sair do %s e fechar as %d janelas do cliente?" % (NOME, quantas)
+        if e.CanVeto() and (self.cfg["confirmar_saida"] or quantas > 1) and not D.confirmar(self, pergunta):
             e.Veto()
             return
+        for j in [j for j in self.grupo.janelas if j is not self] + [self]:
+            j._encerrar()
+
+    def _encerrar(self):
+        """Fecha esta janela. A última também encerra o que é do programa todo."""
         self.rapido.Stop()
         self.lento.Stop()
         self._cancelar_download()
@@ -2528,7 +2669,12 @@ class Principal(wx.Frame):
         self.n.closeTeamTalk()
         if self.tocador:
             self.tocador.fechar()
-        youtube.limpar_cache()
-        if self.reiniciar:
-            os.startfile(os.path.join(pastas.BASE, "Javes_Omega.exe"))
+            self.tocador = None
+        self.grupo.janelas.remove(self)
+        for j in self.grupo.janelas:
+            j._titulo()
+        if not self.grupo.janelas:
+            youtube.limpar_cache()
+            if self.grupo.reiniciar:
+                os.startfile(os.path.join(pastas.BASE, "Javes_Omega.exe"))
         self.Destroy()

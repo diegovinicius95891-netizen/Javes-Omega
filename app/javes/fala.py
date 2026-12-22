@@ -30,6 +30,7 @@ class Fala:
     def __init__(self, cfg):
         self.cfg = cfg
         self.historico = []
+        self.prefixo = lambda: ""              # nome do servidor, quando a janela está atrás de outra
         self.filtro = lambda evento: True      # trocado pela janela, para o não perturbe
         try:
             self.nvda = ctypes.WinDLL(_DLL)
@@ -42,6 +43,7 @@ class Fala:
 
     def dizer(self, texto, interromper=False):
         """Fala sempre. Use para respostas a um comando do usuário."""
+        texto = self.prefixo() + texto
         self.historico = self.historico[-49:] + [texto]
         if self.disponivel():
             if interromper:

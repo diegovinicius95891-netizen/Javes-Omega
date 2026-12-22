@@ -605,12 +605,14 @@ class DialogoInscricoes(Dialogo):
 class JanelaPrivada(wx.Frame):
     """Conversa privada com um usuário."""
 
-    def __init__(self, pai, uid, nome, enviar, ao_fechar):
+    def __init__(self, pai, uid, nome, enviar, ao_fechar, antigas=()):
         super().__init__(pai, title="Mensagens com " + nome, size=(560, 420))
         self.uid, self.enviar, self.ao_fechar = uid, enviar, ao_fechar
         p = wx.Panel(self)
         f = Formulario(p)
-        self.lista = f.lista("&Conversa:")
+        self.lista = f.lista("&Conversa:", antigas)
+        if antigas:
+            self.lista.SetSelection(len(antigas) - 1)
         self.campo = f.rotulado("&Mensagem:", lambda: wx.TextCtrl(p, style=wx.TE_PROCESS_ENTER))
         f.botao("&Enviar", self.mandar)
         p.SetSizer(f.s)
@@ -620,7 +622,7 @@ class JanelaPrivada(wx.Frame):
         self.campo.SetFocus()
 
     def ao_teclar(self, e):
-        if e.GetKeyCode() == wx.WXK_ESCAPE:
+        if e.GetKeyCode() == wx.WXK_ESCAPE or e.GetKeyCode() == ord("W") and e.ControlDown():
             self.Close()
         elif e.GetKeyCode() == ord("C") and e.ControlDown() and self.FindFocus() is self.lista:
             copiar(self.lista.GetStringSelection())

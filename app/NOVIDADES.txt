@@ -1,3 +1,15 @@
+JAVES_ÔMEGA 1.1.0
+
+MENSAGENS PRIVADAS
+A janela da conversa agora mostra as mensagens antigas, mandadas e recebidas, mesmo de outros dias.
+As mensagens privadas não aparecem mais na guia Chat. Elas ficam na conversa e em Procurar no histórico, no Control F.
+
+VÁRIAS JANELAS DO CLIENTE
+Control N abre outra janela, para ficar em mais de um servidor ao mesmo tempo.
+Control Tab e Control Shift Tab alternam entre as janelas. Control W fecha a que está na frente. Alt F4 sai do programa inteiro.
+O microfone só funciona na janela que está na frente.
+Para trocar entre as guias Chat, Arquivos e Mídia, use Control Page Down e Control Page Up.
+
 JAVES_ÔMEGA 1.0.0
 
 O programa que se chamava Prosa agora é o Javes_Ômega.
