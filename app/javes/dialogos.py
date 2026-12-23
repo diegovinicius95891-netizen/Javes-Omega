@@ -5,7 +5,7 @@ import re
 
 import wx
 
-from . import NOME, historico, ttfile, youtube
+from . import NOME, historico, tocador, ttfile, youtube
 from .captura import programas_abertos
 from .config import CATEGORIAS, SERVIDOR_PADRAO, juntar_lados
 from .fala import EVENTOS
@@ -1250,6 +1250,10 @@ class DialogoYoutube(Dialogo):
         if not self:          # a janela já fechou
             return
         self.tarefa = None
+        link = self.busca.Value.strip()
+        if erro and youtube.LINK.match(link) and tocador.VIDEO.search(link):
+            # o buscador só daria o título; o tocador abre o link sem ele
+            erro, resultado = "", [{"titulo": "Vídeo do link", "canal": "", "duracao": "", "endereco": link}]
         if erro and erro != youtube.SEM_REDE and not self.atualizou:
             # o YouTube muda de vez em quando, e aí o buscador precisa da versão nova
             self.atualizou = True
