@@ -29,7 +29,7 @@ CATEGORIA_DO_EVENTO = {
 }
 
 PADRAO = {
-    "versao_config": 2,
+    "versao_config": 3,
     # Geral
     "apelido": "Sem nome",
     "genero": 2,                  # 0 masculino, 1 feminino, 2 neutro
@@ -74,7 +74,7 @@ PADRAO = {
     "volume": 50,
     "microfone": 50,
     "nivel_voz": 2,
-    "volume_midia_inicial": 50,
+    "volume_midia_inicial": 50,   # o quanto eu ouço de mídia, dos outros e minha
     "volumes_usuarios": {},
     # Eventos sonoros
     "sons_ativos": True,
@@ -97,8 +97,7 @@ PADRAO = {
     "normal_receber": [c for c, _ in CATEGORIAS],
     # Mídia e gravação
     "midia_arquivo": "",
-    "midia_volume": 50,
-    "midia_volume_eu": 50,        # o quanto eu mesmo ouço da minha transmissão
+    "midia_volume": 100,          # para a sala; 100 é o som original
     "midia_repetir": False,
     "busca_tipo": "musica",       # "musica", "playlist" ou "canal"
     "clube_email": "",
@@ -214,6 +213,12 @@ class Config(dict):
             # na 0.1 os tópicos vinham escondidos, e escolher a tecla não ligava o recurso
             self["mostrar_topico"] = True
             self["ptt_ativo"] = self["ptt_ativo"] or bool(self["ptt_teclas"])
+        if lido.get("versao_config", 1) < 3:
+            # até a 1.5 o 50 era o original e o resto só distorcia; e mexer na voz de alguém
+            # prendia junto o volume da mídia dessa pessoa
+            self["midia_volume"] = min(100, 2 * self["midia_volume"]) if "midia_volume" in lido else 100
+            self["volumes_usuarios"] = {c: [v[0], None if v[1] == 50 else v[1], *v[2:]]
+                                        for c, v in self["volumes_usuarios"].items()}
         self["ptt_teclas"] = juntar_lados(self["ptt_teclas"])
         self["versao_config"] = PADRAO["versao_config"]
         self["servidores"] = [{**SERVIDOR_PADRAO, **s} for s in self["servidores"]]

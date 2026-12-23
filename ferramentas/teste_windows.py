@@ -125,5 +125,13 @@ else:
     print("AVISO: o YouTube não tocou neste computador do GitHub; pausar e avançar não foram testados")
 t.fechar()
 rodar(1)
+import subprocess  # noqa: E402
+
+for modo in ("velho", "novo"):
+    r = subprocess.run([sys.executable, "-X", "utf8", os.path.join(os.path.dirname(os.path.abspath(__file__)), "teste_quedas.py"), modo],
+                       capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
+    print("quedas,", modo, hex(r.returncode & 0xFFFFFFFF), r.stdout.strip(), "|", " / ".join(r.stderr.strip().splitlines()[:6]))
+    if modo == "novo":
+        ok("fechar a lista de usuários não derruba o programa", r.returncode == 0)
 sys.stdout.flush()
 os._exit(1 if falhas else 0)

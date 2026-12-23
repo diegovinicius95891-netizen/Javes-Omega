@@ -6,6 +6,7 @@ import re
 import wx
 
 from . import NOME, historico, tocador, ttfile, youtube
+from .relogio import Relogio
 from .captura import programas_abertos
 from .config import CATEGORIAS, SERVIDOR_PADRAO, juntar_lados
 from .fala import EVENTOS
@@ -433,8 +434,7 @@ class DialogoOnline(Dialogo):
         self.lista.Bind(wx.EVT_LISTBOX_DCLICK, lambda e: self.escolher("mensagens"))
         self.lista.Bind(wx.EVT_CONTEXT_MENU, lambda e: self.menu())
         self.Bind(wx.EVT_BUTTON, lambda e: self.escolher("mensagens"), id=wx.ID_OK)
-        self.relogio = wx.Timer(self)
-        self.Bind(wx.EVT_TIMER, lambda e: self.atualizar(), self.relogio)
+        self.relogio = Relogio(self, self.atualizar)
         self.atualizar()
         self.relogio.Start(1000)
         self.lista.SetFocus()
@@ -568,7 +568,7 @@ class DialogoVolume(Dialogo):
         self.dir.Bind(wx.EVT_CHECKBOX, lambda e: self.aplicar())
 
     def normal(self):
-        self.voz.Value = self.midia.Value = 50
+        self.voz.Value, self.midia.Value = 50, self.n.cfg["volume_midia_inicial"]
         self.esq.Value = self.dir.Value = True
         self.aplicar()
 
@@ -709,8 +709,16 @@ class JanelaPrivada(wx.Frame):
             e.Skip()
 
     def ao_sair(self, e):
-        self.ao_fechar(self.uid)
+        self.ao_fechar(self)
         self.Destroy()
+
+    def acabou(self, aviso):
+        """A pessoa ou eu desconectamos: as mensagens somem. Não fecho a janela na cara de quem está nela."""
+        if self.IsActive() or self.campo.Value.strip():
+            self.lista.Set([])
+            self.juntar(aviso)
+        else:
+            self.Close()
 
     def juntar(self, linha):
         acrescentar(self.lista, linha)
@@ -744,10 +752,16 @@ class DialogoHistorico(Dialogo):
         self.f.botao("P&rocurar", self.procurar)
         self.lista = self.f.lista("&Resultados, do mais novo para o mais antigo:")
         self.f.botao("&Copiar mensagem", lambda: copiar(self.lista.GetStringSelection()))
+        self.f.botao("&Apagar tudo que está guardado", self.apagar)
         self.concluir(wx.CLOSE)
         self.SetEscapeId(wx.ID_CLOSE)
         self.busca.Bind(wx.EVT_TEXT_ENTER, lambda e: self.procurar())
         self.busca.SetFocus()
+
+    def apagar(self):
+        if confirmar(self, "Apagar todas as mensagens guardadas neste computador? Não dá para desfazer."):
+            historico.apagar()
+            self.procurar()
 
     def procurar(self):
         nomes = {"canal": "canal %(canal)s", "privada": "privada", "global": "global"}
@@ -808,11 +822,10 @@ class DialogoTeclas(Dialogo):
         self.SetSizerAndFit(self.f.s)
         self.painel.SetFocus()
         self.Bind(wx.EVT_CHAR_HOOK, lambda e: None)
-        self.relogio = wx.Timer(self)
-        self.Bind(wx.EVT_TIMER, self.verificar, self.relogio)
+        self.relogio = Relogio(self, self.verificar)
         self.relogio.Start(20)
 
-    def verificar(self, _):
+    def verificar(self):
         self.passos += 1
         agora = [v for v in VKS if tecla_apertada(v) and v not in self.presas]
         if not self.comecou:
@@ -939,7 +952,7 @@ class Preferencias(wx.Dialog):
                 ("mostrar_motd", "Abrir uma janela com a mensagem do &dia do servidor"),
                 ("lista_ao_iniciar", "Abrir a &lista de servidores ao iniciar"),
                 ("confirmar_saida", "&Perguntar antes de sair do programa"),
-                ("salvar_historico", "Guardar o histórico de mensagens neste &computador")):
+                ("salvar_historico", "Guardar as mensagens de canal e globais neste &computador")):
             self._caixa(f, chave, rotulo)
 
     def conexao(self, p, f):
@@ -969,7 +982,7 @@ class Preferencias(wx.Dialog):
         self._caixa(f, "cancelar_eco", "Cancelamento de &eco")
         self._caixa(f, "ganho_automatico", "Ganho automático do &microfone")
         self._caixa(f, "reduzir_ruido", "Redução de &ruído do microfone")
-        self.midia = f.nivel("&Volume inicial da mídia dos outros usuários (50 é o normal):",
+        self.midia = f.nivel("&Volume da mídia que eu ouço, dos outros e a minha (50 é o normal):",
                              self.cfg["volume_midia_inicial"])
 
     def listar_dispositivos(self, entrada_uid="", saida_uid=""):

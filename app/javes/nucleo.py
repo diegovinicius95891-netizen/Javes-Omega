@@ -88,6 +88,11 @@ def para_volume(percentual):
     return min(32000, int(82.832 * math.exp(0.0508 * percentual) - 50))
 
 
+def ganho_da_sala(percentual):
+    """O volume de uma transmissão. Cem é o som original do arquivo: acima dele a música estoura."""
+    return para_volume(min(100, percentual) / 2)
+
+
 def para_percentual(volume):
     if volume <= 0:
         return 0
@@ -328,7 +333,7 @@ class Nucleo(T.TeamTalk):
         m = T.MediaFilePlayback()
         m.uOffsetMSec, m.bPaused = posicao, pausado
         m.audioPreprocessor.nPreprocessor = T.AudioPreprocessorType.TEAMTALK_AUDIOPREPROCESSOR
-        m.audioPreprocessor.ttpreprocessor.nGainLevel = para_volume(volume)
+        m.audioPreprocessor.ttpreprocessor.nGainLevel = ganho_da_sala(volume)
         return m
 
     def transmitir(self, arquivo, volume, posicao=0):

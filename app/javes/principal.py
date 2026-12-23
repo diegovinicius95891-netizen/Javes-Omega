@@ -18,7 +18,9 @@ import wx
 from . import NOME, VERSAO, admin, atualizador, captura, dialogos as D, forum, historico, pastas, tocador, ttfile, youtube
 from .config import CATEGORIA_DO_EVENTO, PASTA
 from .fala import Fala
-from .nucleo import IGNORAR, Nucleo, T, erro_texto, foto, para_volume, partes_de_texto, tamanho_legivel
+from .nucleo import (IGNORAR, Nucleo, T, erro_texto, foto, ganho_da_sala, para_volume, partes_de_texto,
+                     tamanho_legivel)
+from .relogio import Relogio
 
 E, F, S, R = T.ClientEvent, T.ClientFlags, T.StreamType, T.UserRight
 MODO = 0xFF
@@ -175,7 +177,7 @@ class Principal(wx.Frame):
         self.grupo.janelas.append(self)
         self.grupo.atual = self.grupo.atual or self
         self.foco = None                 # onde a pessoa estava, para voltar ao mesmo lugar
-        self.conversas = {}              # (apelido, conta) -> mensagens privadas desde que o programa abriu
+        self.conversas = {}              # número do usuário -> mensagens privadas desta sessão
         self.cfg, self.abrir_ao_iniciar = cfg, abrir
         self.fala = Fala(cfg)
         self.fala.prefixo = lambda: "" if self.na_frente() else self._nome_curto() + ": "
@@ -209,9 +211,7 @@ class Principal(wx.Frame):
         self.CreateStatusBar()
         self.Bind(wx.EVT_CLOSE, self.ao_fechar)
         self.Bind(wx.EVT_MENU_OPEN, self.ao_abrir_menu)
-        self.rapido, self.lento = wx.Timer(self), wx.Timer(self)
-        self.Bind(wx.EVT_TIMER, self.ao_passo, self.rapido)
-        self.Bind(wx.EVT_TIMER, self.ao_segundo, self.lento)
+        self.rapido, self.lento = Relogio(self, self.ao_passo), Relogio(self, self.ao_segundo)
         for erro in self.n.iniciar_som():
             self.registrar(erro)
         if cfg["ativacao_voz"]:
@@ -355,8 +355,8 @@ class Principal(wx.Frame):
         f.botao("Pa&rar", lambda: self.parar_midia())
         self.midia_info = f.texto("&Informações da mídia:", "Nenhuma mídia tocando", leitura=True)
         self.midia_posicao = f.nivel("&Posição, em por cento:", 0)
-        self.midia_volume = f.nivel("&Volume da transmissão na sala (50 é o normal):", self.cfg["midia_volume"])
-        self.midia_volume_eu = f.nivel("Volume da transmissão para &mim (50 é o normal):", self.cfg["midia_volume_eu"])
+        self.midia_volume = f.nivel("&Volume da transmissão na sala (100 é o som original):", self.cfg["midia_volume"])
+        self.midia_volume_eu = f.nivel("Volume da transmissão para &mim (50 é o normal):", self.cfg["volume_midia_inicial"])
         self.midia_repetir = f.caixa("Repe&tir ao terminar", self.cfg["midia_repetir"])
         p.SetSizer(f.s)
         self.midia_posicao.Bind(wx.EVT_SLIDER, lambda e: self.mudar_posicao())
@@ -643,7 +643,7 @@ class Principal(wx.Frame):
         return [(i, TEXTOS[i]) for i in MENU_USUARIO if i not in fora]
 
     # ================================================================ relógios
-    def ao_passo(self, _):
+    def ao_passo(self):
         for _ in range(300):
             msg = self.n.getMessage(0)
             if not msg.nClientEvent:
@@ -655,7 +655,7 @@ class Principal(wx.Frame):
             self.eu_falando = falando
             self.atualizar_item(("u", self.n.getMyUserID()))
 
-    def ao_segundo(self, _):
+    def ao_segundo(self):
         self.passos += 1
         if self is self.grupo.janelas[0] and self.cfg["atualizar_sozinho"] and self.passos % 10800 == 8 and pastas.BASE:
             self.atualizar_programa()
@@ -784,6 +784,7 @@ class Principal(wx.Frame):
             self.tirar_item(("u", u.nUserID))
             self.usuarios.pop(u.nUserID, None)
             self.anunciados.discard(u.nUserID)
+            self._esquecer_conversa(u.nUserID, "%s desconectou, e as mensagens foram apagadas" % self.nome(u))
             if self._anunciar(u):
                 self.avisar_evento("saiu_servidor", "%s desconectou-se" % self.nome(u), "saiu_servidor")
         elif e == E.CLIENTEVENT_CMD_USER_UPDATE:
@@ -881,6 +882,8 @@ class Principal(wx.Frame):
         self.n.enableVoiceTransmission(False)
         self.n.canal_agc = None
         self.partes.clear()
+        for uid in set(self.conversas) | set(self.privadas):
+            self._esquecer_conversa(uid, "Você desconectou, e as mensagens foram apagadas")
         self._zerar()
         self.raiz_vazia()
         self.lista_arquivos.DeleteAllItems()
@@ -895,6 +898,7 @@ class Principal(wx.Frame):
         while self.n.getMessage(0).nClientEvent:
             pass
         self._limpar_sessao()
+        self.np_perdidas = []
         if ligado and not silencio:
             self.avisar_evento("conexao", "Desconectado do servidor")
 
@@ -1121,12 +1125,14 @@ class Principal(wx.Frame):
         if tirar:
             self.n.doUnsubscribe(u.nUserID, tirar)
         self._aplicar_mudo(u.nUserID)
-        guardado = self.cfg["volumes_usuarios"].get(self.chave_volume(u))
-        if guardado:
-            self.n.volume_usuario(u.nUserID, guardado[0], guardado[1])
-            self.n.estereo_usuario(u.nUserID, guardado[2], guardado[3])
-        elif self.cfg["volume_midia_inicial"] != 50:
-            self.n.volume_usuario(u.nUserID, midia=self.cfg["volume_midia_inicial"])
+        self._aplicar_volume(u)
+
+    def _aplicar_volume(self, u):
+        """O volume que eu escolhi para a pessoa. Sem escolha, a mídia segue as Preferências."""
+        voz, midia, *lados = self.cfg["volumes_usuarios"].get(self.chave_volume(u)) or (50, None)
+        self.n.volume_usuario(u.nUserID, voz, self.cfg["volume_midia_inicial"] if midia is None else midia)
+        if lados:
+            self.n.estereo_usuario(u.nUserID, *lados)
 
     def _usuario_mudou(self, u):
         antigo = self.usuarios.get(u.nUserID)
@@ -1214,7 +1220,7 @@ class Principal(wx.Frame):
                 self.n.tocar("msg_canal_enviada")
                 self.fala.evento("msg_enviada", "Mensagem enviada")
             else:
-                self.ultimas.appendleft("%s, no canal: %s" % (de, texto))
+                self.ultimas.appendleft(("%s, no canal: %s" % (de, texto), 0))
                 self.n.tocar("msg_canal")
                 self.fala.evento("msg_canal", "%s: %s" % (de, texto))
         elif m.nMsgType == tipos.MSGTYPE_USER:
@@ -1226,7 +1232,7 @@ class Principal(wx.Frame):
                 return
             pessoa = (autor.szNickname, autor.szUsername) if autor else (de, m.szFromUsername)
             if not meu:
-                self.ultimas.appendleft("%s, no privado: %s" % (de, texto))
+                self.ultimas.appendleft(("%s, no privado: %s" % (de, texto), m.nFromUserID))
                 if self.np is not None:
                     self.np_perdidas.append((pessoa, de, datetime.now(), texto))
             self.n.tocar("msg_privada")
@@ -1235,46 +1241,44 @@ class Principal(wx.Frame):
                 self._responder_sozinho(autor)
             if autor and (self.cfg["abrir_privada"] and self.recebe("msg_privada") or m.nFromUserID in self.privadas):
                 self.janela_privada(autor, focar=False)
-            self._guardar_privada(m.nFromUserID, pessoa, de, texto, False)
+            self._guardar_privada(m.nFromUserID, de, texto, False)
         elif m.nMsgType == tipos.MSGTYPE_BROADCAST:
             self._historico("global", "", de, texto)
             if not meu:
-                self.ultimas.appendleft("%s, para todos: %s" % (de, texto))
+                self.ultimas.appendleft(("%s, para todos: %s" % (de, texto), 0))
             self.avisar_evento("msg_global", "Mensagem global de %s: %s" % (de, texto), "msg_global")
 
-    def _guardar_privada(self, uid, pessoa, nome, texto, minha):
-        """Põe a mensagem na janela da conversa, se estiver aberta, e no histórico."""
+    def _guardar_privada(self, uid, nome, texto, minha):
+        """As mensagens com a pessoa ficam só na memória, enquanto ela e eu estivermos conectados."""
         agora = datetime.now()
-        self.conversas.setdefault(pessoa, []).append((agora, texto, minha))
+        self.conversas.setdefault(uid, []).append((agora, texto, minha))
         if uid in self.privadas:
             self.privadas[uid].juntar(self._linha_privada(agora, texto, minha, nome))
-        eu = self.cfg["apelido"]
-        self._historico("privada", "", eu if minha else nome, texto, nome if minha else "", (*pessoa, minha))
 
     def _linha_privada(self, quando, texto, minha, nome):
         linha = "%s: %s" % ("Você" if minha else nome, texto)
-        if quando.date() != datetime.now().date():
-            return linha + quando.strftime(", %d/%m/%Y %H:%M")
         return linha + quando.strftime(", %H:%M") if self.cfg["mostrar_hora"] else linha
 
     def _conversa(self, u):
-        """As mensagens já trocadas com a pessoa, também as de outros dias."""
-        pessoa, linhas = (u.szNickname, u.szUsername), self.conversas.get((u.szNickname, u.szUsername), [])
-        if self.servidor:
-            try:
-                salvas = historico.conversa(self.servidor, *pessoa)
-                # o que não foi salvo, porque o histórico estava desligado, vem da memória
-                tem = {(q.replace(microsecond=0), t, m) for q, t, m in salvas}
-                linhas = sorted(salvas + [i for i in linhas if (i[0].replace(microsecond=0), *i[1:]) not in tem],
-                                key=lambda i: i[0])
-            except OSError:
-                logging.exception("Não consegui ler o histórico")
-        return [self._linha_privada(q, t, m, self.nome(u)) for q, t, m in linhas]
+        return [self._linha_privada(q, t, m, self.nome(u)) for q, t, m in self.conversas.get(u.nUserID, [])]
 
-    def _historico(self, tipo, canal, de, texto, para="", pessoa=None):
+    def _esquecer_conversa(self, uid, aviso):
+        self.conversas.pop(uid, None)
+        ficam = [i for i in self.ultimas if i[1] != uid]
+        self.ultimas.clear()
+        self.ultimas.extend(ficam)
+        janela = self.privadas.pop(uid, None)
+        if janela:
+            janela.acabou(aviso)
+
+    def _janela_fechou(self, janela):
+        if self.privadas.get(janela.uid) is janela:
+            del self.privadas[janela.uid]
+
+    def _historico(self, tipo, canal, de, texto):
         if self.cfg["salvar_historico"] and self.servidor:
             try:
-                historico.gravar(self.servidor, tipo, canal, de, texto, para, pessoa)
+                historico.gravar(self.servidor, tipo, canal, de, texto)
             except OSError as erro:
                 self.cfg["salvar_historico"] = False
                 self.registrar("Não consegui guardar o histórico, então desliguei essa opção: %s" % erro)
@@ -1299,7 +1303,7 @@ class Principal(wx.Frame):
             return False
         u = self.usuarios[uid]
         self._viu_privadas((u.szNickname, u.szUsername))
-        self._guardar_privada(uid, (u.szNickname, u.szUsername), self.nome(u), texto, True)
+        self._guardar_privada(uid, self.nome(u), texto, True)
         self.n.tocar("msg_privada_enviada")
         self.fala.evento("msg_enviada", "Mensagem enviada")
         return True
@@ -1308,7 +1312,7 @@ class Principal(wx.Frame):
         j = self.privadas.get(u.nUserID)
         if not j:
             j = self.privadas[u.nUserID] = D.JanelaPrivada(
-                self, u.nUserID, self.nome(u), self.enviar_privada, lambda uid: self.privadas.pop(uid, None),
+                self, u.nUserID, self.nome(u), self.enviar_privada, self._janela_fechou,
                 self._conversa(u))
             j.Show() if focar else j.ShowWithoutActivating()
         if focar:
@@ -1329,7 +1333,7 @@ class Principal(wx.Frame):
                             "Só há 1 mensagem" if len(self.ultimas) == 1 else
                             "Só há %d mensagens" % len(self.ultimas), True)
             return
-        texto, (antes, quando) = self.ultimas[n - 1], self.relida
+        (texto, _), (antes, quando) = self.ultimas[n - 1], self.relida
         if antes == texto and time.monotonic() - quando < 1 and D.copiar(texto):
             self.relida = ("", 0.0)
             self.fala.dizer("Copiado", True)
@@ -1538,7 +1542,7 @@ class Principal(wx.Frame):
             return ("Tempo: %s de %s. Seta esquerda ou direita volta ou avança 10 segundos, com Control 1 minuto"
                     % (youtube.tempo(m["posicao"] // 1000), youtube.tempo(m["duracao"] // 1000)))
         if linha == "volume":
-            return ("Volume na sala: %d por cento. Seta esquerda diminui, seta direita aumenta"
+            return ("Volume na sala: %d por cento, e 100 é o som original. Seta esquerda diminui, seta direita aumenta"
                     % self.midia_volume.Value)
         if linha == "volume_eu":
             if m["tipo"] == "pc":
@@ -2071,7 +2075,6 @@ class Principal(wx.Frame):
                 self.forum_abrir()
 
     def mudar_volume_eu(self):
-        self.cfg["midia_volume_eu"] = self.midia_volume_eu.Value
         self._volume_proprio()
 
     def _volume_proprio(self):
@@ -2083,7 +2086,7 @@ class Principal(wx.Frame):
         if not self.midia or not self.n.conectado():
             return
         eu = self.n.getMyUserID()
-        quero, sala = para_volume(self.midia_volume_eu.Value), para_volume(self.midia_volume.Value)
+        quero, sala = para_volume(self.midia_volume_eu.Value), ganho_da_sala(self.midia_volume.Value)
         if self.midia["tipo"] == "pc":
             quero = 0
         elif sala:
@@ -2134,7 +2137,7 @@ class Principal(wx.Frame):
 
     def cmd_preferencias(self):
         som = ("sistema_som", "entrada_uid", "saida_uid", "cancelar_eco", "ganho_automatico", "reduzir_ruido")
-        antes = {k: self.cfg[k] for k in som + ("apelido", "status_msg", "genero", "atalhos")}
+        antes = {k: self.cfg[k] for k in som + ("apelido", "status_msg", "genero", "atalhos", "volume_midia_inicial")}
         comandos = [(c[2], (c[1] + ": " + c[3] if c[1] else c[3]).replace("&", "").rstrip("."), c[4]) for c in COMANDOS]
         with D.Preferencias(self, self.cfg, self.n, comandos) as d:
             if d.ShowModal() != wx.ID_OK:
@@ -2147,6 +2150,12 @@ class Principal(wx.Frame):
         c = self.cfg
         if any(antes[k] != c[k] for k in som):
             self.reiniciar_som()
+        if antes["volume_midia_inicial"] != c["volume_midia_inicial"]:
+            for u in self.usuarios.values():
+                if u.nUserID != self.n.getMyUserID():
+                    self._aplicar_volume(u)
+            self.midia_volume_eu.Value = c["volume_midia_inicial"]
+            self._volume_proprio()
         if antes["atalhos"] != c["atalhos"]:
             self._montar_menu()
         if self.n.conectado():
@@ -2359,7 +2368,7 @@ class Principal(wx.Frame):
         if u:
             self.janela_privada(u)
         else:
-            self.problema("%s não está mais conectado. As mensagens estão no histórico, no Control F" % pessoa[0])
+            self.problema("%s não está mais conectado" % pessoa[0])
 
     def _responder_sozinho(self, autor):
         if self.np is None or not self.cfg["np_responder"] or not self.cfg["np_resposta"].strip():
@@ -2372,8 +2381,7 @@ class Principal(wx.Frame):
         self.np_avisados[autor.nUserID] = agora
         texto = self.cfg["np_resposta"].strip()
         if self.enviar_texto(texto, T.TextMsgType.MSGTYPE_USER, uid=autor.nUserID):
-            self._guardar_privada(autor.nUserID, (autor.szNickname, autor.szUsername), self.nome(autor),
-                                  texto + " (resposta automática)", True)
+            self._guardar_privada(autor.nUserID, self.nome(autor), texto + " (resposta automática)", True)
 
     def _aplicar_mudo(self, uid):
         for tipo, categoria in ((S.STREAMTYPE_VOICE, "voz"), (S.STREAMTYPE_MEDIAFILE_AUDIO, "midia")):
@@ -2451,7 +2459,9 @@ class Principal(wx.Frame):
             self._guardar_volume(u, d.valores())
 
     def _guardar_volume(self, u, valores):
-        if valores == [50, 50, True, True]:
+        if valores[1] == self.cfg["volume_midia_inicial"]:
+            valores = [valores[0], None, *valores[2:]]
+        if valores == [50, None, True, True]:
             self.cfg["volumes_usuarios"].pop(self.chave_volume(u), None)
         else:
             self.cfg["volumes_usuarios"][self.chave_volume(u)] = valores

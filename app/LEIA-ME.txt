@@ -29,16 +29,16 @@ Música do YouTube: digite a busca ou cole um link do YouTube, aperte Enter, esc
 Áudio do computador: todos os programas menos este, com ou sem o microfone, ou um programa aberto que você escolhe. No modo de todos os programas, a voz do NVDA também vai junto. Precisa do Windows 10 versão 2004 ou mais novo.
 Arquivo do computador: toca um arquivo de mídia.
 Enquanto você transmite, aparece uma lista antes das guias. Setas para cima e para baixo andam nela. Setas para a esquerda e a direita mudam o tempo, o volume, o microfone e o programa. Control com seta para cima ou para baixo muda o volume na sala em qualquer linha. Com Shift junto, muda o volume para mim.
-São dois volumes: na sala é o quanto os outros ouvem, e para mim é o quanto você ouve da tua própria transmissão. Um não mexe no outro, e com o para mim em zero você não ouve nada. Se você zerar o da sala, também fica sem ouvir, porque o que você ouve é a própria transmissão. No áudio do computador, o volume para você fica no próprio programa que está tocando. Mas ali, se você abaixar, a sala também pode ouvir mais baixo. Enter pausa, para, atualiza a lista de programas ou troca de programa.
+São dois volumes: na sala é o quanto os outros ouvem, e 100 por cento é o som original do arquivo, e para mim é o quanto você ouve da tua própria transmissão. Um não mexe no outro, e com o para mim em zero você não ouve nada. Se você zerar o da sala, também fica sem ouvir, porque o que você ouve é a própria transmissão. No áudio do computador, o volume para você fica no próprio programa que está tocando. Mas ali, se você abaixar, a sala também pode ouvir mais baixo. Enter pausa, para, atualiza a lista de programas ou troca de programa.
+O volume da mídia que você ouve, a tua e a dos outros, começa no valor de Preferências, guia Sistema de som. Se você mudar a mídia de uma pessoa, a dela fica no valor escolhido.
 
 USUÁRIOS ONLINE E MOVER
 Control Shift U mostra todos os usuários do servidor, com apelido, conta e status. Enter manda mensagem. A tecla Aplicações abre as opções: volume, mudo, informações, operador, mover, chutar e banir, do canal ou do servidor. Só aparecem as opções que você tem direito de usar com aquela pessoa.
 Control Alt X move várias pessoas de uma vez. Marque com Espaço, aperte Tab, escolha o canal e use o botão Mover. Há botões para selecionar todos da sala em que você está, ou todos do servidor.
 
 MENSAGENS PRIVADAS
-A janela da conversa mostra também as mensagens antigas, mandadas e recebidas, mesmo de outros dias. Mostra até 200. Elas não aparecem na guia Chat. Para procurar em todas, use Control F.
-A conversa é reconhecida pelo apelido e pela conta da pessoa. Se ela mudar o apelido, começa uma conversa nova, e a antiga continua no histórico.
-Com o histórico desligado, a conversa só dura até você fechar o programa.
+A janela da conversa mostra as mensagens desta sessão, mesmo se você fechar e abrir de novo. Quando a pessoa ou você desconecta, elas somem. As mensagens privadas não são guardadas no computador.
+Elas não aparecem na guia Chat.
 Quem é administrador e intercepta mensagens privadas continua vendo essas na guia Chat, porque o TeamTalk não informa para quem elas eram.
 
 NÃO PERTURBE
@@ -103,7 +103,7 @@ F7 criar canal
 Todos os outros aparecem nos menus e podem ser mudados em Preferências, guia Atalhos.
 
 ONDE FICAM OS DADOS
-Na pasta %APPDATA%\Javes_Omega, ou na pasta dados da cópia portátil: configurações, histórico de mensagens e erros.log, que guarda os detalhes de cada falha, inclusive do YouTube. As senhas ficam protegidas pela tua conta do Windows. O histórico não é protegido. Ele pode ser desligado em Preferências, guia Exibição.
+Na pasta %APPDATA%\Javes_Omega, ou na pasta dados da cópia portátil: configurações, histórico de mensagens erros.log, com os detalhes de cada falha, e quedas.log, que mostra onde o programa estava se ele fechar sozinho. As senhas ficam protegidas pela tua conta do Windows. O histórico não é protegido. Ele pode ser desligado em Preferências, guia Exibição.
 
 O QUE AINDA NÃO TEM
 Vídeo, área de trabalho compartilhada, login da BearWare.dk e lista pública de servidores.

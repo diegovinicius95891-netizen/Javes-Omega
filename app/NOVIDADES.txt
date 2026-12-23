@@ -1,3 +1,16 @@
+JAVES_ÔMEGA 1.5.1
+
+O PROGRAMA NÃO FECHA MAIS SOZINHO
+Correção: depois de fechar a lista de usuários online, o programa inteiro podia fechar a qualquer momento, com ou sem mídia tocando.
+
+MÍDIA SEM ESTOURAR
+O volume na sala agora vai até 100, que é o som original do arquivo. Antes, acima da metade ele estourava.
+O volume da mídia em Preferências, guia Sistema de som, agora vale para a tua transmissão e para a dos outros, e muda na hora.
+
+MENSAGENS PRIVADAS
+Só ficam as mensagens da sessão. Quando a pessoa ou você desconecta, elas somem. Nada é guardado no computador.
+No Control F há um botão para apagar o que versões antigas guardaram.
+
 JAVES_ÔMEGA 1.5.0
 
 NÃO PERTURBE

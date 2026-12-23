@@ -1,7 +1,8 @@
-"""Histórico de mensagens guardado no computador do usuário, um arquivo por mês."""
+"""Histórico das mensagens de canal e globais, um arquivo por mês. As privadas não são guardadas."""
 import json
 import os
 import re
+import shutil
 from datetime import datetime
 
 from .config import PASTA
@@ -14,56 +15,18 @@ def _pasta(servidor):
     return os.path.join(RAIZ, nome)
 
 
-def gravar(servidor, tipo, canal, de, texto, para="", pessoa=None):
-    """pessoa é (apelido, conta, fui eu que mandei), para remontar uma conversa privada."""
+def gravar(servidor, tipo, canal, de, texto):
     agora = datetime.now()
     pasta = _pasta(servidor)
     os.makedirs(pasta, exist_ok=True)
     linha = {"quando": agora.isoformat(timespec="seconds"), "tipo": tipo, "canal": canal,
-             "de": de, "para": para, "texto": texto}
-    if pessoa:
-        linha.update(apelido=pessoa[0], conta=pessoa[1], minha=pessoa[2])
+             "de": de, "texto": texto}
     with open(os.path.join(pasta, agora.strftime("%Y-%m") + ".jsonl"), "a", encoding="utf-8") as f:
         f.write(json.dumps(linha, ensure_ascii=False) + "\n")
 
 
-def _da_conversa(item, apelido, conta):
-    """Diz se a mensagem é da conversa com esta pessoa e devolve (é dela, fui eu que mandei).
-
-    Várias pessoas podem usar a mesma conta, então o apelido precisa bater também. As
-    mensagens das primeiras versões só têm os nomes de quem mandou e de quem recebeu.
-    """
-    if item.get("tipo") != "privada":
-        return False, False
-    if "minha" in item:
-        return (item["apelido"], item["conta"]) == (apelido, conta), item["minha"]
-    nomes = {apelido, conta} - {""}
-    if item.get("para"):
-        return item["para"] in nomes, True
-    return item.get("de") in nomes, False
-
-
-def conversa(servidor, apelido, conta, limite=200):
-    """As últimas mensagens privadas com a pessoa, da mais velha para a mais nova:
-    [(quando, texto, fui eu que mandei)]."""
-    pasta, achadas = _pasta(servidor), []
-    if not os.path.isdir(pasta):
-        return achadas
-    for nome in sorted((n for n in os.listdir(pasta) if n.endswith(".jsonl")), reverse=True):
-        deste = []
-        with open(os.path.join(pasta, nome), encoding="utf-8", errors="replace") as f:
-            for linha in f:
-                try:
-                    item = json.loads(linha)
-                    dela, minha = _da_conversa(item, apelido, conta)
-                    if dela:
-                        deste.append((datetime.fromisoformat(item["quando"]), item["texto"], bool(minha)))
-                except (ValueError, KeyError, TypeError, AttributeError):
-                    continue
-        achadas = deste + achadas
-        if len(achadas) >= limite:
-            break
-    return achadas[-limite:]
+def apagar():
+    shutil.rmtree(RAIZ, ignore_errors=True)
 
 
 def buscar(texto="", limite=1000):
