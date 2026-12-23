@@ -358,6 +358,9 @@ class Principal(wx.Frame):
         # cada nível guarda (tipo, título, número) e a posição de onde a pessoa saiu
         self.forum_pilha, self.forum_itens, self.forum_pedido = [("categorias", "Categorias", 0)], None, 0
         self.forum_posicoes, self.forum_fechado, self.forum_rascunhos = [0], False, {}
+        if self.primeira and self.cfg["clube_senha"]:
+            forum.conta.guardada = (self.cfg["clube_email"], self.cfg["clube_senha"])
+        self._mostrar_conta()
         self.forum_lista.Bind(wx.EVT_KEY_DOWN, self.ao_teclar_forum)
         self.forum_lista.Bind(wx.EVT_LISTBOX_DCLICK, lambda e: self.forum_entrar())
         self.guias.Bind(wx.EVT_NOTEBOOK_PAGE_CHANGED, self.ao_trocar_guia)
@@ -1874,13 +1877,28 @@ class Principal(wx.Frame):
         self.forum_abrir()
 
     def _mostrar_conta(self):
+        """Acerta o botão da conta e o que fica guardado dela."""
+        conta = forum.conta
+        senha = conta.guardada[1] if conta.guardada else ""
+        if senha != self.cfg["clube_senha"]:
+            self.cfg["clube_senha"] = senha
+            try:
+                self.cfg.salvar()
+            except OSError:
+                logging.exception("Não consegui salvar as configurações")
+        rotulo = "Entrar com o Clube AGB"
+        if conta.lembrada():
+            rotulo = "Sair da conta de " + (conta.nome or self.cfg["clube_email"])
         for j in self.grupo.janelas:
-            j.forum_conta.SetLabel("Sair da conta de " + forum.conta.nome if forum.conta.aberta()
-                                   else "Entrar com o Clube AGB")
+            if hasattr(j, "forum_conta") and j.forum_conta.Label != rotulo:
+                j.forum_conta.SetLabel(rotulo)
 
     def forum_entrar_ou_sair(self):
-        if not forum.conta.aberta():
+        if not forum.conta.lembrada():
             self._forum_login(lambda: None)
+            return
+        if not D.escolher_sim(self, "Sair da conta do Clube AGB? Para participar do fórum de novo, vai precisar "
+                              "da senha.", "Clube AGB", "&Sair da conta", "&Cancelar"):
             return
 
         def saiu(confirmado, _erro):
@@ -1938,7 +1956,19 @@ class Principal(wx.Frame):
         self._forum_liberado(lambda: self._forum_escrever(responder, titulo, numero))
 
     def _forum_liberado(self, depois):
-        if not forum.conta.aberta():
+        if not forum.conta.aberta() and forum.conta.guardada:
+            def renovou(_, erro):
+                if not self:
+                    return
+                self._mostrar_conta()
+                if erro:
+                    self.problema(erro)
+                    if forum.conta.guardada:         # falta de internet; a senha continua valendo
+                        return
+                self._forum_liberado(depois)
+            self.fala.dizer("Entrando no Clube AGB")
+            self._em_fundo(forum.conta.renovar, renovou)
+        elif not forum.conta.aberta():
             self._forum_login(lambda: self._forum_liberado(depois))
         elif forum.conta.suspensa:
             self.problema("A participação da tua conta no fórum está suspensa")
@@ -2820,7 +2850,7 @@ class Principal(wx.Frame):
         if not self.grupo.janelas:
             youtube.limpar_cache()
             if forum.conta.aberta():         # encerra o acesso no Clube AGB, sem segurar a saída por muito tempo
-                sair = threading.Thread(target=forum.conta.sair, daemon=True)
+                sair = threading.Thread(target=forum.conta.encerrar, daemon=True)
                 sair.start()
                 sair.join(4)
             if self.grupo.reiniciar:

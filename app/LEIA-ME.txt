@@ -44,7 +44,7 @@ Quem é administrador e intercepta mensagens privadas continua vendo essas na gu
 FÓRUM
 A guia Fórum mostra o fórum da Audio Games Brasil. Enter abre a categoria, o tópico ou a mensagem inteira. Backspace volta. Control C copia. Para ler não precisa de conta, e aparece só o que é público.
 Para responder, abra o tópico e use o botão Responder neste tópico. Para criar um tópico, escolha ou abra a categoria e use Criar tópico nesta categoria. Na janela de escrever, Enter faz uma linha nova e Control Enter envia. O que você publica pode passar por moderação antes de aparecer. Se você cancelar, o texto volta quando abrir de novo, até fechar o programa.
-Para participar, você entra com a conta do Clube AGB em uma janela do próprio programa. A senha vai direto para o Clube AGB, e o programa não guarda. Só o e-mail fica guardado. A entrada vale até você sair, fechar o programa ou passar oito horas. Na primeira vez, o programa mostra as regras do fórum para você aceitar.
+Para participar, você entra com a conta do Clube AGB em uma janela do próprio programa. A caixa Continuar conectado neste computador já vem marcada: com ela você digita a senha uma vez só. A senha fica guardada nas configurações, protegida pela tua conta do Windows, até você usar o botão Sair da conta. Em computador dos outros, desmarque. Se você trocar a senha do Clube, ou levar a cópia portátil para outro computador, o programa pede a senha de novo. Na primeira vez, o programa mostra as regras do fórum para você aceitar.
 
 VÁRIAS JANELAS DO CLIENTE
 Control N abre outra janela do cliente, para ficar em mais de um servidor ao mesmo tempo. Control Tab e Control Shift Tab alternam entre elas, e Control W fecha a que está na frente. Alt F4 sai do programa inteiro.

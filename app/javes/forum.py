@@ -1,8 +1,9 @@
 """O fórum da Audio Games Brasil, pela API do Clube AGB para aplicativos nativos.
 
 Ler é público. Para participar, a pessoa entra com a conta do Clube em uma janela do
-programa: a senha vai uma vez, por HTTPS, para o servidor do Clube, e não é guardada. O
-acesso que ele devolve vale no máximo oito horas e fica só na memória.
+programa: a senha vai por HTTPS para o servidor do Clube. O acesso que ele devolve vale no
+máximo oito horas, não tem renovação e fica só na memória. Quem escolhe continuar conectado
+tem a senha guardada, protegida pelo Windows, e o programa entra de novo quando precisa.
 
 O identificador do aplicativo é público. Aplicativo nativo não tem segredo.
 """
@@ -10,6 +11,7 @@ import http.client
 import json
 import logging
 import re
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -29,7 +31,11 @@ DUVIDA = ("A conexão caiu na hora de enviar, e não dá para saber se chegou. "
 
 
 class ErroForum(Exception):
-    pass
+    """codigo é o que a API informou, quando informou."""
+
+    def __init__(self, texto, codigo=""):
+        super().__init__(texto)
+        self.codigo = codigo
 
 
 class _SemDesvio(urllib.request.HTTPRedirectHandler):
@@ -46,6 +52,8 @@ class Conta:
     """Quem está usando o fórum. Vale para todas as janelas do cliente."""
 
     def __init__(self):
+        self.guardada = None             # (e-mail, senha), para entrar sozinha
+        self._tranca = threading.Lock()
         self.limpar()
 
     def limpar(self):
@@ -57,6 +65,24 @@ class Conta:
         if self._acesso and time.monotonic() >= self._vence:
             self.limpar()
         return bool(self._acesso)
+
+    def lembrada(self):
+        return self.aberta() or bool(self.guardada)
+
+    def renovar(self):
+        """Entra de novo com a senha guardada. Se o Clube não aceitar mais, ela é esquecida:
+        insistir em uma senha trocada poderia bloquear a conta."""
+        with self._tranca:
+            if self.aberta():
+                return
+            if not self.guardada:
+                raise ErroForum("A tua entrada no Clube AGB venceu. Entre de novo")
+            try:
+                self.entrar(*self.guardada)
+            except ErroForum as e:
+                if e.codigo == "invalid_credentials":
+                    self.guardada = None
+                raise
 
     def _perfil(self, dados):
         p = dados["profile"]
@@ -82,6 +108,11 @@ class Conta:
 
     def sair(self):
         """Encerra no servidor também. Devolve False se ele não confirmou."""
+        self.guardada = None
+        return self.encerrar()
+
+    def encerrar(self):
+        """Encerra só o acesso de agora. A senha guardada continua para a próxima vez."""
         acesso = self._acesso if self.aberta() else ""
         self.limpar()
         if acesso:
@@ -102,13 +133,19 @@ class Conta:
         return self._participar({"action": "topic_create", "category_id": categoria, "title": titulo, "body": texto})
 
     def _participar(self, dados):
-        dados["csrf_token"] = self._prova
         return str(self._com_conta("forum_participate.php", dados, envio=True).get("message") or "Enviado")
 
     def _com_conta(self, pagina, dados, envio=False):
-        if not self.aberta():
-            raise ErroForum("A tua entrada no Clube AGB venceu. Entre de novo")
-        return _pedir(pagina, dados, self._acesso, envio)
+        def pedir():
+            self.renovar()
+            prova = {"csrf_token": self._prova} if pagina == "forum_participate.php" else {}
+            return _pedir(pagina, {**dados, **prova}, self._acesso, envio)
+        try:
+            return pedir()
+        except ErroForum as e:
+            if self.aberta() or not self.guardada or e.codigo != "acesso_vencido":
+                raise
+        return pedir()       # o servidor recusou o acesso, então nada foi publicado e dá para repetir
 
 
 conta = Conta()
@@ -156,9 +193,11 @@ def _pedir(pagina, dados=None, acesso="", envio=False):
     if certo:
         return d
     logging.error("Fórum, %s, código %d: %s", pagina.split("?")[0], codigo, d.get("code"))
-    if acesso and (codigo == 401 or d.get("code") in ("application_denied", "insufficient_scope")):
+    motivo = str(d.get("code") or "")
+    if acesso and (codigo == 401 or motivo in ("application_denied", "insufficient_scope")):
         conta.limpar()
-    raise ErroForum(str(d.get("error") or "O Clube AGB recusou, com o código %d" % codigo).rstrip("."))
+    raise ErroForum(str(d.get("error") or "O Clube AGB recusou, com o código %d" % codigo).rstrip("."),
+                    "acesso_vencido" if acesso and codigo == 401 else motivo)
 
 
 def _ler(recurso, numero=0, do_fim=False):

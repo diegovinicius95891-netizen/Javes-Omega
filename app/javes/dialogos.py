@@ -1337,10 +1337,11 @@ class DialogoEntrarClube(DialogoEnvio):
         super().__init__(pai, "Entrar com o Clube AGB", dizer, em_fundo)
         self.conta = conta
         self.f.texto("&O que você autoriza:", "Este programa vai poder: %s.\nA tua senha vai direto para o Clube "
-                     "AGB e não fica guardada. Você entra de novo quando abrir o programa outra vez, ou depois de "
-                     "oito horas." % "; ".join(permissoes), leitura=True, linhas=True)
+                     "AGB. Se você continuar conectado, ela fica guardada neste computador, protegida pela tua "
+                     "conta do Windows, até você sair da conta." % "; ".join(permissoes), leitura=True, linhas=True)
         self.email = self.f.texto("&E-mail da conta do Clube AGB:", email)
         self.senha = self.f.texto("&Senha:", senha=True)
+        self.continuar = self.f.caixa("&Continuar conectado neste computador", True)
         self.pronta("&Autorizar e entrar", self.senha if email else self.email)
 
     def confirmar(self):
@@ -1351,7 +1352,12 @@ class DialogoEntrarClube(DialogoEnvio):
             self.faltou(self.senha, "Falta a senha")
         elif not self.ocupada:
             self.senha.Clear()
-            self.mandar(lambda: self.conta.entrar(email, senha), "Entrando", self.senha)
+            guardar = (email, senha) if self.continuar.Value else None
+
+            def entrar():
+                self.conta.entrar(email, senha)
+                self.conta.guardada = guardar
+            self.mandar(entrar, "Entrando", self.senha)
 
 
 class DialogoRegras(DialogoEnvio):

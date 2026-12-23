@@ -1,7 +1,7 @@
 JAVES_ÔMEGA 1.4.0
 
 FÓRUM SEM NAVEGADOR
-Responder e criar tópico agora são janelas do próprio programa. Você entra com a conta do Clube AGB ali mesmo, com e-mail e senha. A senha não fica guardada.
+Responder e criar tópico agora são janelas do próprio programa. Você entra com a conta do Clube AGB ali mesmo, com e-mail e senha, uma vez só, e continua conectado até usar o botão Sair da conta.
 A leitura do fórum também mudou, e agora mostra a data de cada mensagem.
 
 VÁRIAS LINHAS NAS MENSAGENS

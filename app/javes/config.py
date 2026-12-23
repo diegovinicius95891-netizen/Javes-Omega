@@ -98,7 +98,8 @@ PADRAO = {
     "midia_volume": 50,
     "midia_volume_eu": 50,        # o quanto eu mesmo ouço da minha transmissão
     "midia_repetir": False,
-    "clube_email": "",            # só o e-mail; a senha do Clube AGB nunca é guardada
+    "clube_email": "",
+    "clube_senha": "",            # só se a pessoa quiser continuar conectada; vai protegida pelo Windows
     "gravar_pasta": "",
     "gravar_formato": 2,
     "gravar_separado": False,
@@ -164,7 +165,8 @@ def _converter_segredos(dados, funcao):
     for servidor in lista:
         for campo in _SECRETOS_SERVIDOR:
             servidor[campo] = funcao(servidor.get(campo, ""))
-    dados["licenca_chave"] = funcao(dados.get("licenca_chave", ""))
+    for campo in ("licenca_chave", "clube_senha"):
+        dados[campo] = funcao(dados.get(campo, ""))
     return dados
 
 
