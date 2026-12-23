@@ -41,6 +41,20 @@ A conversa é reconhecida pelo apelido e pela conta da pessoa. Se ela mudar o ap
 Com o histórico desligado, a conversa só dura até você fechar o programa.
 Quem é administrador e intercepta mensagens privadas continua vendo essas na guia Chat, porque o TeamTalk não informa para quem elas eram.
 
+NÃO PERTURBE
+Control Shift N ativa e desativa. Em Preferências, guia Não perturbe, você escolhe o que recebe, o status e a mensagem automática para quem te escrever.
+Ali também dá para escolher depois de quantos segundos a mensagem automática é repetida, se a mesma pessoa escrever de novo. O zero responde uma vez só, e o mínimo é de 10 segundos.
+Ao desativar, o programa diz quantas mensagens privadas chegaram e de quem, e mostra a lista. Enter abre a conversa com a pessoa. Quem você já respondeu ou já abriu não aparece. Para ficar só com o aviso falado, desmarque a opção de mostrar as mensagens.
+
+RELER MENSAGENS
+Alt 1 fala a última mensagem que você recebeu, Alt 2 a penúltima, e assim até Alt 0, que é a décima. Valem as do canal, as privadas e as globais, sem as tuas. O mesmo atalho duas vezes seguidas copia a mensagem.
+
+ADMINISTRAR O SERVIDOR
+Contas de usuário, Control F9: mostra todas as contas. Enter edita, Delete exclui e há um botão para criar. Em cada conta você muda nome, senha, tipo, nota, direitos, canal inicial, canais em que ela é operador e limites. Só para administradores.
+Usuários banidos, Control Shift F9: mostra quem está banido do servidor ou de cada canal. Enter ou Delete desbane. Também dá para banir um IP, uma faixa de IPs ou uma conta sem a pessoa estar conectada.
+Ao banir alguém, o programa pergunta se é pelo IP ou pela conta. Banir uma conta que várias pessoas usam bloqueia todas elas.
+Propriedades do servidor, F9: nome, mensagem do dia, limites de usuários, logins e banda, e o que vai para o arquivo de registro.
+
 FÓRUM
 A guia Fórum mostra o fórum da Audio Games Brasil. Enter abre a categoria, o tópico ou a mensagem inteira. Backspace volta. Control C copia. Para ler não precisa de conta, e aparece só o que é público.
 Para responder, abra o tópico e use o botão Responder neste tópico. Para criar um tópico, escolha ou abra a categoria e use Criar tópico nesta categoria. Na janela de escrever, Enter faz uma linha nova e Control Enter envia. O que você publica pode passar por moderação antes de aparecer. Se você cancelar, o texto volta quando abrir de novo, até fechar o programa.
@@ -75,6 +89,8 @@ Control Shift 3 ouvir a mim mesmo
 Control Shift M mudo na voz do usuário
 Control Shift N não perturbe
 Control Shift U usuários online
+Control F9 contas de usuário, Control Shift F9 usuários banidos
+Alt 1 até Alt 0 reler as últimas mensagens
 Control Alt X mover vários usuários
 Control Alt M mover o usuário selecionado
 Control K chutar do canal, Control B banir do canal
@@ -90,7 +106,7 @@ ONDE FICAM OS DADOS
 Na pasta %APPDATA%\Javes_Omega, ou na pasta dados da cópia portátil: configurações, histórico de mensagens e erros.log, que guarda os detalhes de cada falha, inclusive do YouTube. As senhas ficam protegidas pela tua conta do Windows. O histórico não é protegido. Ele pode ser desligado em Preferências, guia Exibição.
 
 O QUE AINDA NÃO TEM
-Vídeo, área de trabalho compartilhada, contas de usuário e lista de banidos, login da BearWare.dk e lista pública de servidores.
+Vídeo, área de trabalho compartilhada, login da BearWare.dk e lista pública de servidores.
 
 CRÉDITOS
 O arquivo Placasom.exe, que captura o som de um programa, vem da Mini Mesa de Som, de Vinicius Siqueira, com licença MIT.

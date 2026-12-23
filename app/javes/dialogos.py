@@ -602,6 +602,44 @@ class DialogoInscricoes(Dialogo):
         return ligar, desligar
 
 
+class DialogoPerdidas(Dialogo):
+    """O que chegou durante o não perturbe. Depois de fechar, .abrir diz com quem conversar."""
+
+    def __init__(self, pai, resumo, mensagens):
+        """mensagens: [(pessoa, texto)], da mais velha para a mais nova."""
+        super().__init__(pai, "Enquanto você estava no não perturbe")
+        self.pessoas, self.abrir = [p for p, _ in mensagens], None
+        self.lista = self.f.lista(resumo + ". Enter abre a conversa:")
+        self.lista.SetMinSize((560, 260))
+        for _, texto in mensagens:
+            acrescentar(self.lista, texto)
+        self.lista.SetSelection(0)
+        self.f.botao("&Abrir a conversa", self.escolher)
+        self.f.botao("&Ler a mensagem inteira", self.ler)
+        self.concluir(wx.CLOSE)
+        self.SetEscapeId(wx.ID_CLOSE)
+        self.lista.Bind(wx.EVT_LISTBOX_DCLICK, lambda e: self.escolher())
+        self.Bind(wx.EVT_CHAR_HOOK, self.ao_teclar)
+        self.lista.SetFocus()
+
+    def ao_teclar(self, e):
+        k, na_lista = e.GetKeyCode(), self.FindFocus() is self.lista
+        if na_lista and k in (wx.WXK_RETURN, wx.WXK_NUMPAD_ENTER):
+            self.escolher()
+        elif na_lista and k == ord("C") and e.ControlDown():
+            copiar(inteiro(self.lista))
+        else:
+            e.Skip()
+
+    def escolher(self):
+        self.abrir = self.pessoas[max(0, self.lista.Selection)]
+        self.EndModal(wx.ID_OK)
+
+    def ler(self):
+        with DialogoTexto(self, "Mensagem", inteiro(self.lista)) as d:
+            d.ShowModal()
+
+
 class CampoMensagem(wx.TextCtrl):
     """Enter envia. Shift Enter começa uma linha nova."""
 
@@ -1020,6 +1058,9 @@ class Preferencias(wx.Dialog):
         self.np_status = f.texto("Mensagem de &status com o não perturbe ativado:", c["np_status"])
         self._caixa(f, "np_responder", "&Responder sozinho a quem me mandar mensagem privada")
         self.np_resposta = f.texto("Mensagem &automática:", c["np_resposta"])
+        self.np_repetir = f.numero("Se a mesma pessoa escrever de novo, repetir a mensagem automática depois de "
+                                   "quantos &segundos (0 responde uma vez só):", c["np_repetir"], 0, 86400)
+        self._caixa(f, "np_resumo", "&Ao desativar, mostrar as mensagens privadas que chegaram")
         self.np_listas = {}
         for chave, rotulo in (("np_receber", "Com o não perturbe ativado, quero receber:"),
                               ("normal_receber", "Com o não perturbe desativado, quero receber:")):
@@ -1093,7 +1134,7 @@ class Preferencias(wx.Dialog):
             apelido=self.apelido.Value.strip() or "Sem nome", genero=self.genero.Selection,
             status_msg=self.status.Value, ausente_segundos=self.ausente.Value,
             ausente_msg=self.ausente_msg.Value, np_status=self.np_status.Value,
-            np_resposta=self.np_resposta.Value, ptt_teclas=self.teclas,
+            np_resposta=self.np_resposta.Value, np_repetir=self.np_repetir.Value, ptt_teclas=self.teclas,
             inscricoes=sum(b for b in self.inscricoes.ids if b not in self.inscricoes.desligados()),
             porta_tcp_local=self.tcp.Value, porta_udp_local=self.udp.Value,
             sistema_som=self.SISTEMAS[self.sistema.Selection][0],
@@ -1134,22 +1175,78 @@ class DialogoGravar(Dialogo):
             e.Skip()
 
 
-class DialogoPropriedades(Dialogo):
+class DialogoPropriedades(wx.Dialog):
+    LIMITES = [("nMaxVoiceTxPerSecond", "&Voz, em KB por segundo (0 é sem limite):"),
+               ("nMaxMediaFileTxPerSecond", "&Música e mídia, em KB por segundo (0 é sem limite):"),
+               ("nMaxVideoCaptureTxPerSecond", "&Câmera, em KB por segundo (0 é sem limite):"),
+               ("nMaxDesktopTxPerSecond", "&Tela compartilhada, em KB por segundo (0 é sem limite):"),
+               ("nMaxTotalTxPerSecond", "T&udo somado, em KB por segundo (0 é sem limite):")]
+    REGISTRO = [(1 << n, nome) for n, nome in enumerate((
+        "Usuário conectou", "Usuário desconectou", "Usuário entrou com a conta", "Usuário saiu da conta",
+        "Login errado", "Conexão de usuário perdida", "Usuário chutado", "Usuário banido", "Usuário desbanido",
+        "Usuário mudou apelido ou status", "Usuário entrou em canal", "Usuário saiu de canal", "Usuário movido",
+        "Mensagens privadas", "Mensagens de programas", "Mensagens de canal", "Mensagens globais",
+        "Canal criado", "Canal alterado", "Canal excluído", "Arquivo enviado", "Arquivo baixado",
+        "Arquivo excluído", "Propriedades do servidor alteradas", "Configuração do servidor salva"))]
+
     def __init__(self, pai, p, editar):
-        super().__init__(pai, "Propriedades do servidor")
-        f = self.f
-        self.nome = f.texto("&Nome do servidor:", p.szServerName, leitura=not editar)
-        self.motd = f.texto("Mensagem do &dia:", p.szMOTDRaw if editar else p.szMOTD, leitura=not editar, linhas=True)
-        self.maximo = f.numero("Número &máximo de usuários:", p.nMaxUsers, 1, 4095)
-        self.tentativas = f.numero("Logins errados antes de &banir o IP (0 desativa):", p.nMaxLoginAttempts, 0, 10000)
-        self.por_ip = f.numero("Logins por &endereço IP (0 é sem limite):", p.nMaxLoginsPerIPAddress, 0, 10000)
-        self.auto = f.caixa("&Salvar as mudanças automaticamente", p.bAutoSave)
-        f.texto("&Versão do servidor:", "%s, protocolo %s" % (p.szServerVersion, p.szServerProtocolVersion), leitura=True)
-        for c in (self.maximo, self.tentativas, self.por_ip, self.auto):
-            c.Enable(editar)
-        self.concluir(wx.OK | wx.CANCEL if editar else wx.CLOSE)
+        super().__init__(pai, title="Propriedades do servidor", style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER)
+        self.p, self.editar, self.numeros = p, editar, []
+        self.guias = wx.Notebook(self)
+        for nome, montar in (("Geral", self.geral), ("Limites", self.limites), ("Registro", self.registro)):
+            painel = wx.Panel(self.guias)
+            f = Formulario(painel)
+            montar(painel, f)
+            painel.SetSizer(f.s)
+            self.guias.AddPage(painel, nome)
+        s = wx.BoxSizer(wx.VERTICAL)
+        s.Add(self.guias, 1, BORDA, 6)
+        s.Add(self.CreateButtonSizer(wx.OK | wx.CANCEL if editar else wx.CLOSE), 0, BORDA, 8)
+        self.SetSizerAndFit(s)
+        self.CentreOnParent()
         if not editar:
             self.SetEscapeId(wx.ID_CLOSE)
+        self.nome.SetFocus()
+
+    def _numero(self, f, campo, rotulo, maximo, divisor=1):
+        c = f.numero(rotulo, getattr(self.p, campo) // divisor, 0, maximo)
+        c.Enable(self.editar)
+        self.numeros.append((campo, c, divisor, c.Value))
+
+    def geral(self, painel, f):
+        p, editar = self.p, self.editar
+        self.nome = f.texto("&Nome do servidor:", p.szServerName, leitura=not editar)
+        self.motd = f.texto("Mensagem do &dia:", p.szMOTDRaw if editar else p.szMOTD, leitura=not editar, linhas=True)
+        self.auto = f.caixa("&Salvar as mudanças automaticamente", p.bAutoSave)
+        self.auto.Enable(editar)
+        f.texto("&Versão do servidor:", "%s, protocolo %s" % (p.szServerVersion, p.szServerProtocolVersion), leitura=True)
+        f.texto("&Portas:", "TCP %d, UDP %d" % (p.nTcpPort, p.nUdpPort), leitura=True)
+
+    def limites(self, painel, f):
+        self._numero(f, "nMaxUsers", "Número má&ximo de usuários:", 4095)
+        self._numero(f, "nMaxLoginAttempts", "Logins errados antes de &banir o IP (0 desativa):", 10000)
+        self._numero(f, "nMaxLoginsPerIPAddress", "Logins por &endereço IP (0 é sem limite):", 10000)
+        self._numero(f, "nLoginDelayMSec", "Espera entre logins do mesmo &IP, em milissegundos (0 desativa):", 600000)
+        self._numero(f, "nUserTimeout", "&Segundos sem resposta até derrubar um usuário:", 86400)
+        for campo, rotulo in self.LIMITES:
+            self._numero(f, campo, rotulo, 2_000_000, 1024)
+
+    def registro(self, painel, f):
+        rotulo = "O que o servidor anota no arquivo de registro"
+        f.s.Add(wx.StaticText(painel, label=rotulo + ":"), 0, wx.ALL, 6)
+        self.eventos = ListaMarcavel(painel, self.REGISTRO,
+                                     [b for b, _ in self.REGISTRO if not self.p.uServerLogEvents & b], rotulo)
+        self.eventos.Enable(self.editar)
+        f.s.Add(self.eventos, 1, BORDA, 6)
+
+    def aplicar(self):
+        p = self.p
+        p.szServerName, p.szMOTDRaw, p.bAutoSave = self.nome.Value[:511], self.motd.Value[:511], self.auto.Value
+        for campo, c, divisor, antes in self.numeros:
+            if c.Value != antes:             # o que não foi mexido mantém o valor exato
+                setattr(p, campo, c.Value * divisor)
+        conhecidos = sum(b for b, _ in self.REGISTRO)
+        p.uServerLogEvents = p.uServerLogEvents & ~conhecidos | (conhecidos - sum(self.eventos.desligados()))
 
 
 def texto_canal(canal, caminho, usuarios):

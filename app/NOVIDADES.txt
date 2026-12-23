@@ -1,3 +1,18 @@
+JAVES_ÔMEGA 1.5.0
+
+NÃO PERTURBE
+Ao desativar, o programa diz quantas mensagens privadas chegaram e de quem, e mostra a lista. Enter abre a conversa.
+A mensagem automática pode ser repetida para a mesma pessoa. O tempo, em segundos, fica em Preferências, guia Não perturbe. Já vem em 60.
+
+ADMINISTRAR O SERVIDOR
+Control F9 abre as contas de usuário: criar, editar e excluir, com todos os direitos.
+Control Shift F9 abre os usuários banidos, do servidor e de cada canal, para desbanir ou banir por IP e por conta.
+Ao banir alguém, dá para escolher se é pelo IP ou pela conta.
+As propriedades do servidor, no F9, ganharam os limites de banda e o que vai para o registro.
+
+RELER MENSAGENS
+Alt 1 fala a última mensagem recebida, Alt 2 a penúltima, e assim até Alt 0. Duas vezes seguidas copia.
+
 JAVES_ÔMEGA 1.4.0
 
 FÓRUM SEM NAVEGADOR

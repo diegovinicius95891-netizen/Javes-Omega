@@ -1,6 +1,7 @@
 """Janela principal. A ordem dos controles e dos menus segue o cliente oficial
 (Client/qtTeamTalk/mainwindow.ui): árvore de canais, volume principal,
 ganho do microfone, nível de ativação de voz e guias."""
+import collections
 import ctypes
 import logging
 import os
@@ -14,7 +15,7 @@ from datetime import datetime
 
 import wx
 
-from . import NOME, VERSAO, atualizador, captura, dialogos as D, forum, historico, pastas, tocador, ttfile, youtube
+from . import NOME, VERSAO, admin, atualizador, captura, dialogos as D, forum, historico, pastas, tocador, ttfile, youtube
 from .config import CATEGORIA_DO_EVENTO, PASTA
 from .fala import Fala
 from .nucleo import IGNORAR, Nucleo, T, erro_texto, foto, para_volume, partes_de_texto, tamanho_legivel
@@ -35,6 +36,8 @@ PERMISSOES = [(0x1, "&Voz", "Q"), (0x2, "V&ídeo", "W"), (0x10, "Área de &traba
               (0xC, "&Mídia", "R"), (0x40, "Mensagens de &canal", "T")]
 
 # menu, submenu, id, texto, atalho, marcável. Depois dos dois-pontos do id vai o argumento.
+RELER = [(1, "Reler a última mensagem (&1)"), (2, "Reler a penúltima (&2)")] + [
+    (n, "Reler a %dª mais nova (&%d)" % (n, n % 10)) for n in range(3, 11)]
 COMANDOS = [
     ("C&liente", "", "conectar", "&Conectar ou desconectar...", "F2", False),
     ("C&liente", "", "nova_janela", "Nova &janela do cliente", "Ctrl+N", False),
@@ -51,6 +54,7 @@ COMANDOS = [
     ("C&liente", "", "gravar", "&Gravar conversas em disco...", "Ctrl+Alt+A", True),
     ("C&liente", "", "falar_estatisticas", "Falar &estatísticas da conexão", "Ctrl+T", False),
     ("C&liente", "", "historico", "Procurar no &histórico...", "Ctrl+F", False),
+] + [("C&liente", "&Reler mensagens", "reler:%d" % n, texto, "Alt+%d" % (n % 10), False) for n, texto in RELER] + [
     ("C&liente", "", "novidades", "Ver as &novidades da versão " + VERSAO, "", False),
     ("C&liente", "", "sair", "Sai&r", "Alt+F4", False),
     ("&Eu", "", "apelido", "Modificar a&pelido...", "F5", False),
@@ -95,11 +99,14 @@ COMANDOS = [
     ("&Canais", "", "criar_canal", "&Criar canal...", "F7", False),
     ("&Canais", "", "atualizar_canal", "&Atualizar canal...", "Shift+F7", False),
     ("&Canais", "", "excluir_canal", "E&xcluir canal", "F8", False),
+    ("&Canais", "", "banidos:canal", "Ba&nidos deste canal...", "", False),
     ("&Canais", "", "enviar_arquivo", "Env&iar arquivo...", "Shift+F5", False),
     ("&Canais", "", "baixar_arquivo", "&Baixar arquivo...", "Shift+F6", False),
     ("&Canais", "", "excluir_arquivo", "Excluir arqui&vo", "Shift+Del", False),
     ("&Servidor", "", "online", "&Usuários online...", "Ctrl+Shift+U", False),
     ("&Servidor", "", "global", "Mensagem &global...", "Ctrl+Shift+E", False),
+    ("&Servidor", "", "contas", "&Contas de usuário...", "Ctrl+F9", False),
+    ("&Servidor", "", "banidos", "Usuários &banidos...", "Ctrl+Shift+F9", False),
     ("&Servidor", "", "propriedades", "&Propriedades do servidor...", "F9", False),
     ("&Servidor", "", "salvar_servidor", "&Salvar configuração", "Ctrl+Shift+S", False),
     ("&Servidor", "", "estatisticas", "&Estatísticas do servidor...", "Shift+F9", False),
@@ -121,7 +128,7 @@ COMANDOS = [
 MENU_USUARIO = ["mensagens", "volume_usuario", "mudo_voz", "mudo_midia", "info_usuario",
                 "operador", "mover", "expulsar_canal", "banir_canal", "expulsar_servidor", "banir_servidor"]
 MENU_CANAL = ["entrar_canal", "sair_canal", "info_canal", "endereco_tt", "criar_canal", "atualizar_canal",
-              "excluir_canal", "enviar_arquivo"]
+              "excluir_canal", "banidos:canal", "enviar_arquivo"]
 
 TEXTOS = {c[2]: c[3] for c in COMANDOS}
 
@@ -135,6 +142,19 @@ def segundos_parado():
     if not ctypes.windll.user32.GetLastInputInfo(byref(i)):
         return 0
     return ((ctypes.windll.kernel32.GetTickCount() - i.quando) & 0xFFFFFFFF) / 1000
+
+
+def _resumo_np(nomes):
+    """Quantas mensagens de cada pessoa, começando por quem mandou mais."""
+    conta = collections.Counter(nomes).most_common()
+    partes = ["%d de %s" % (n, nome) for nome, n in conta[:6]]
+    if len(nomes) == 1:
+        return "Você recebeu 1 mensagem privada, de %s" % nomes[0]
+    if len(conta) == 1:
+        return "Você recebeu %d mensagens privadas de %s" % (len(nomes), nomes[0])
+    if len(conta) > 6:
+        partes.append("e de mais %d pessoa%s" % (len(conta) - 6, "" if len(conta) == 7 else "s"))
+    return "Você recebeu %d mensagens privadas: %s" % (len(nomes), ", ".join(partes))
 
 
 class Grupo:
@@ -174,6 +194,10 @@ class Principal(wx.Frame):
         self.passos = 0
         self.np = None                   # status anterior, enquanto o não perturbe está ativado
         self.np_avisados = {}            # usuário -> hora da última resposta automática
+        self.np_perdidas = []            # (pessoa, nome, hora, texto) que chegaram durante o não perturbe
+        self.ultimas = collections.deque(maxlen=len(RELER))      # as mais novas ficam no começo
+        self.relida = ("", 0.0)          # qual foi relida e quando, para copiar na segunda vez
+        self.recebidos = {}              # comando -> contas ou banidos que o servidor mandou
         self.fala.filtro = self.n.filtro = self.recebe
         self.privadas, self.partes = {}, {}
         self.status_modo, self.ausente_auto = 0, False
@@ -437,6 +461,10 @@ class Principal(wx.Frame):
             return True
         self.problema("Não consegui enviar o comando ao servidor")
         return False
+
+    def listar(self, num, chegou):
+        """Um comando que devolve contas ou banidos. chegou(itens, erro) é chamada uma vez."""
+        self.comando(num, "lista", chegou)
 
     def exigir_conexao(self):
         if self.n.conectado():
@@ -714,8 +742,11 @@ class Principal(wx.Frame):
                 self.comando_atual = m.nSource
             else:
                 self.comando_atual = 0
+                recebidos = self.recebidos.pop(m.nSource, [])
                 tipo, dados = self.comandos_em_curso.pop(m.nSource, (None, None))
-                if tipo:
+                if tipo == "lista":
+                    wx.CallAfter(dados, recebidos, "")
+                elif tipo:
                     self._comando_concluido(tipo, dados)
         elif e == E.CLIENTEVENT_CMD_ERROR:
             tipo, dados = self.comandos_em_curso.pop(m.nSource, (None, None))
@@ -731,6 +762,10 @@ class Principal(wx.Frame):
         elif e == E.CLIENTEVENT_CMD_SERVER_UPDATE:
             self.atualizar_item(("c", self.n.getRootChannelID()))
             self._titulo()
+        elif e == E.CLIENTEVENT_CMD_USERACCOUNT:
+            self.recebidos.setdefault(self.comando_atual, []).append(T.UserAccount.from_buffer_copy(m.useraccount))
+        elif e == E.CLIENTEVENT_CMD_BANNEDUSER:
+            self.recebidos.setdefault(self.comando_atual, []).append(T.BannedUser.from_buffer_copy(m.banneduser))
         elif e == E.CLIENTEVENT_CMD_SERVERSTATISTICS:
             wx.CallAfter(self._mostrar_estatisticas, foto(m.serverstatistics))
         elif e in (E.CLIENTEVENT_CMD_CHANNEL_NEW, E.CLIENTEVENT_CMD_CHANNEL_UPDATE):
@@ -895,6 +930,8 @@ class Principal(wx.Frame):
             self.opcao(dados)
         elif tipo == "mover":
             self._moveu(dados)
+        elif tipo == "retorno":
+            wx.CallAfter(dados, "")
 
     def _entrou_no_servidor(self):
         p, s = self.n.getServerProperties(), self.servidor
@@ -925,6 +962,12 @@ class Principal(wx.Frame):
     def _erro_comando(self, codigo, original, tipo, dados):
         if tipo == "mover":
             self._moveu(dados, erro_texto(codigo, original))
+            return
+        if tipo == "retorno":
+            dados(erro_texto(codigo, original))
+            return
+        if tipo == "lista":
+            dados([], erro_texto(codigo, original))
             return
         if tipo == "login" and codigo == 2002:
             self.trazer()
@@ -1171,6 +1214,7 @@ class Principal(wx.Frame):
                 self.n.tocar("msg_canal_enviada")
                 self.fala.evento("msg_enviada", "Mensagem enviada")
             else:
+                self.ultimas.appendleft("%s, no canal: %s" % (de, texto))
                 self.n.tocar("msg_canal")
                 self.fala.evento("msg_canal", "%s: %s" % (de, texto))
         elif m.nMsgType == tipos.MSGTYPE_USER:
@@ -1181,6 +1225,10 @@ class Principal(wx.Frame):
                 self.registrar("Mensagem privada ou interceptada de %s: %s" % (de, texto))
                 return
             pessoa = (autor.szNickname, autor.szUsername) if autor else (de, m.szFromUsername)
+            if not meu:
+                self.ultimas.appendleft("%s, no privado: %s" % (de, texto))
+                if self.np is not None:
+                    self.np_perdidas.append((pessoa, de, datetime.now(), texto))
             self.n.tocar("msg_privada")
             self.fala.evento("msg_privada", "Mensagem privada de %s: %s" % (de, texto))
             if autor and not meu:
@@ -1190,6 +1238,8 @@ class Principal(wx.Frame):
             self._guardar_privada(m.nFromUserID, pessoa, de, texto, False)
         elif m.nMsgType == tipos.MSGTYPE_BROADCAST:
             self._historico("global", "", de, texto)
+            if not meu:
+                self.ultimas.appendleft("%s, para todos: %s" % (de, texto))
             self.avisar_evento("msg_global", "Mensagem global de %s: %s" % (de, texto), "msg_global")
 
     def _guardar_privada(self, uid, pessoa, nome, texto, minha):
@@ -1248,6 +1298,7 @@ class Principal(wx.Frame):
         if not self.enviar_texto(texto, T.TextMsgType.MSGTYPE_USER, uid=uid):
             return False
         u = self.usuarios[uid]
+        self._viu_privadas((u.szNickname, u.szUsername))
         self._guardar_privada(uid, (u.szNickname, u.szUsername), self.nome(u), texto, True)
         self.n.tocar("msg_privada_enviada")
         self.fala.evento("msg_enviada", "Mensagem enviada")
@@ -1261,9 +1312,30 @@ class Principal(wx.Frame):
                 self._conversa(u))
             j.Show() if focar else j.ShowWithoutActivating()
         if focar:
+            self._viu_privadas((u.szNickname, u.szUsername))
             j.Raise()
             j.campo.SetFocus()
         return j
+
+    def _viu_privadas(self, pessoa):
+        """Quem já teve a conversa aberta não entra no resumo do não perturbe."""
+        self.np_perdidas = [p for p in self.np_perdidas if p[0] != pessoa]
+
+    def cmd_reler(self, numero):
+        """Fala uma das últimas mensagens. O mesmo atalho duas vezes seguidas copia."""
+        n = int(numero)
+        if n > len(self.ultimas):
+            self.fala.dizer("Nenhuma mensagem recebida ainda" if not self.ultimas else
+                            "Só há 1 mensagem" if len(self.ultimas) == 1 else
+                            "Só há %d mensagens" % len(self.ultimas), True)
+            return
+        texto, (antes, quando) = self.ultimas[n - 1], self.relida
+        if antes == texto and time.monotonic() - quando < 1 and D.copiar(texto):
+            self.relida = ("", 0.0)
+            self.fala.dizer("Copiado", True)
+            return
+        self.relida = (texto, time.monotonic())
+        self.fala.dizer(texto, True)
 
     def ao_teclar_chat(self, e):
         linha = D.inteiro(self.chat)
@@ -2247,6 +2319,7 @@ class Principal(wx.Frame):
             self.status_modo = self.status_modo & ~MODO | 1
             self.status_texto = self.cfg["np_status"]
             self.np_avisados.clear()
+            self.np_perdidas = []
         else:
             modo, self.status_texto = self.np
             self.status_modo = self.status_modo & ~MODO | modo
@@ -2254,14 +2327,39 @@ class Principal(wx.Frame):
         self.ausente_auto = False
         self.enviar_status()
         self._aplicar_mudos()
-        self.opcao("Não perturbe %s" % ("desativado" if self.np is None else "ativado"))
+        perdidas, resumo = self.np_perdidas if self.np is None else [], ""
+        if perdidas:
+            resumo = _resumo_np([de for _, de, _, _ in perdidas])
+        self.registrar("Não perturbe %s" % ("desativado" if self.np is None else "ativado") +
+                       (". " + resumo if resumo else ""))
+        self.fala.evento("opcoes", "Não perturbe %s" % ("desativado" if self.np is None else "ativado"))
+        if resumo:
+            self.np_perdidas = []
+            self.fala.dizer(resumo)
+            if self.cfg["np_resumo"]:
+                wx.CallAfter(self._mostrar_perdidas, resumo, perdidas)
+
+    def _mostrar_perdidas(self, resumo, perdidas):
+        with D.DialogoPerdidas(self, resumo, [
+                (pessoa, "%s: %s, %s" % (de, texto, quando.strftime("%H:%M")))
+                for pessoa, de, quando, texto in perdidas]) as d:
+            d.ShowModal()
+            pessoa = d.abrir
+        if not pessoa:
+            return
+        u = next((u for u in self.usuarios.values() if (u.szNickname, u.szUsername) == pessoa), None)
+        if u:
+            self.janela_privada(u)
+        else:
+            self.problema("%s não está mais conectado. As mensagens estão no histórico, no Control F" % pessoa[0])
 
     def _responder_sozinho(self, autor):
         if self.np is None or not self.cfg["np_responder"] or not self.cfg["np_resposta"].strip():
             return
         agora = time.monotonic()
-        # uma vez a cada 10 minutos por pessoa, para dois programas não ficarem se respondendo
-        if agora - self.np_avisados.get(autor.nUserID, -1e9) < 600:
+        antes, espera = self.np_avisados.get(autor.nUserID), self.cfg["np_repetir"]
+        # nunca antes de 10 segundos, para dois programas não ficarem se respondendo
+        if antes is not None and (not espera or agora - antes < max(10, espera)):
             return
         self.np_avisados[autor.nUserID] = agora
         texto = self.cfg["np_resposta"].strip()
@@ -2487,11 +2585,20 @@ class Principal(wx.Frame):
             self.problema("Este usuário não está em um canal")
             return
         nome = self.nome(u)
-        if not D.confirmar(self, "%s %s do %s?" % ("Banir" if banir else "Chutar", nome,
-                                                   "canal" if do_canal else "servidor")):
+        lugar = "canal" if do_canal else "servidor"
+        if banir:
+            B = T.BanType
+            opcoes = [(B.BANTYPE_IPADDR, "Pelo endereço IP. Vale para qualquer conta que venha da internet dele")]
+            if u.szUsername:
+                opcoes.append((B.BANTYPE_USERNAME, "Pela conta %s. Vale para todos que usam essa conta" % u.szUsername))
+            with D.DialogoEscolha(self, "Banir %s do %s" % (nome, lugar), "&Como banir:", opcoes) as d:
+                como = d.escolher()
+            if not como:
+                return
+            # o banimento vai primeiro, enquanto o usuário ainda está lá
+            self.comando(self.n.doBanUserEx(u.nUserID, como | (B.BANTYPE_CHANNEL if do_canal else 0)), "banir")
+        elif not D.confirmar(self, "Chutar %s do %s?" % (nome, lugar)):
             return
-        if banir:      # o banimento vai primeiro, enquanto o usuário ainda está lá
-            self.comando(self.n.doBanUser(u.nUserID, canal), "banir")
         self.comando(self.n.doKickUser(u.nUserID, canal), "feito",
                      "%s foi %s" % (nome, "banido" if banir else "chutado"))
 
@@ -2690,6 +2797,38 @@ class Principal(wx.Frame):
         if texto and texto.strip():
             self.enviar_texto(texto.strip(), T.TextMsgType.MSGTYPE_BROADCAST)
 
+    def canais_para_conta(self):
+        """[(número, caminho, nome para ler)], em ordem alfabética, com o principal primeiro."""
+        raiz = self.n.getRootChannelID()
+        return sorted(((cid, self.n.getChannelPath(cid), self._caminho(cid)) for cid in self.canais),
+                      key=lambda c: (c[0] != raiz, c[2].casefold()))
+
+    def cmd_contas(self):
+        if not self.exigir_conexao():
+            return
+        if not self.n.admin():
+            self.problema("Só administradores do servidor mexem nas contas")
+            return
+        with admin.DialogoContas(self, self.servidor["usuario"]) as d:
+            d.ShowModal()
+
+    def cmd_banidos(self, onde=""):
+        if not self.exigir_conexao():
+            return
+        canal = 0
+        if onde:
+            tipo, canal = self.selecionado()
+            if tipo != "c":
+                canal = self.usuarios[canal].nChannelID if tipo == "u" and canal in self.usuarios else self.meu_canal
+            if not canal:
+                self.problema("Escolha um canal na lista")
+                return
+        if not self.n.pode(R.USERRIGHT_BAN_USERS) and not (canal and self.n.operador(canal)):
+            self.problema("Você não tem permissão para ver os banidos " + ("deste canal" if canal else "do servidor"))
+            return
+        with admin.DialogoBanidos(self, canal) as d:
+            d.ShowModal()
+
     def cmd_propriedades(self):
         if not self.exigir_conexao():
             return
@@ -2697,9 +2836,7 @@ class Principal(wx.Frame):
         with D.DialogoPropriedades(self, p, editar) as d:
             if d.ShowModal() != wx.ID_OK or not editar:
                 return
-            p.szServerName, p.szMOTDRaw = d.nome.Value[:511], d.motd.Value[:511]
-            p.nMaxUsers, p.nMaxLoginAttempts = d.maximo.Value, d.tentativas.Value
-            p.nMaxLoginsPerIPAddress, p.bAutoSave = d.por_ip.Value, d.auto.Value
+            d.aplicar()
         self.comando(self.n.doUpdateServer(p), "feito", "Propriedades do servidor alteradas")
 
     def cmd_salvar_servidor(self):

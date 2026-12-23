@@ -91,6 +91,8 @@ PADRAO = {
     "np_status": "Não perturbe",
     "np_responder": True,
     "np_resposta": "Estou com o não perturbe ativado. Respondo assim que puder.",
+    "np_repetir": 60,             # segundos até responder de novo à mesma pessoa; 0 responde uma vez só
+    "np_resumo": True,            # mostrar o que chegou, ao desativar
     "np_receber": ["voz", "midia"],
     "normal_receber": [c for c, _ in CATEGORIAS],
     # Mídia e gravação
