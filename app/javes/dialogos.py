@@ -1374,7 +1374,7 @@ class DialogoYoutube(Dialogo):
             # o buscador só daria o título; o tocador abre o link sem ele
             erro, resultado = "", [{"titulo": "Vídeo do link", "canal": "", "duracao": "", "endereco": texto,
                                     "abrir": ""}]
-        if erro and erro != youtube.SEM_REDE and not self.atualizou:
+        if erro and erro not in (youtube.SEM_REDE, youtube.SEM_VIDEOS) and not self.atualizou:
             # o YouTube muda de vez em quando, e aí o buscador precisa da versão nova
             self.atualizou = True
             self.dizer("A busca falhou. Estou atualizando o buscador, aguarde")

@@ -37,5 +37,8 @@ for tipo in ("playlist", "canal"):
     ok("vídeos de " + tipo, bool(videos) and all("watch?v=" in v["endereco"] and not v["abrir"] for v in videos))
     if achados:
         ok("link de " + tipo, bool(esperar(youtube.buscar, achados[0]["endereco"], "musica")))
+topico = [a for a in esperar(youtube.buscar, "piano worship topic", "canal") if a["titulo"].endswith("- Topic")]
+for a in topico[:2]:
+    ok("canal de artista: " + a["titulo"], bool(esperar(youtube.abrir, a["abrir"])))
 esperar(youtube.buscar, "https://www.youtube.com/watch?v=jNQXAC9IVRw", "musica")     # às vezes recusado no GitHub
 sys.exit(bool(falhas))

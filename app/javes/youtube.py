@@ -23,6 +23,7 @@ TIPOS = [("musica", "Músicas e vídeos"), ("playlist", "Playlists"), ("canal", 
 FILTROS = {"musica": "", "playlist": "EgIQAw%3D%3D", "canal": "EgIQAg%3D%3D"}     # o mesmo filtro do site
 DO_YOUTUBE = re.compile(r"https?://([\w-]+\.)*(youtube\.com|youtu\.be)/", re.I)
 SEM_JANELA = 0x08000000
+SEM_VIDEOS = "Este canal não tem vídeos para mostrar"
 SEM_REDE = "O YouTube não respondeu. Confira a internet e tente de novo"
 
 
@@ -37,6 +38,8 @@ def _comando(*argumentos):
 def _explicar(saida):
     if "No module named" in saida:
         return "O buscador do YouTube não está instalado. Instale o programa de novo"
+    if "does not have a" in saida or "This playlist does not exist" in saida:
+        return SEM_VIDEOS
     if "getaddrinfo" in saida or "timed out" in saida or "Unable to connect" in saida or \
             "Unable to download API page" in saida:
         return SEM_REDE
@@ -47,20 +50,28 @@ def _explicar(saida):
 class Tarefa:
     """Roda um comando e chama ao_terminar(resultado, erro) em outra linha de execução.
 
+    Com vários comandos, o seguinte só roda quando o anterior responde que não tem vídeos.
+
     Toda falha vai para o erros.log, com a saída do comando.
     """
 
-    def __init__(self, comando, ler, ao_terminar, limite):
-        self.cancelada, self._comando = False, comando
+    def __init__(self, comando, ler, ao_terminar, limite, outros=()):
+        self.cancelada, self._outros = False, list(outros)
         self._ler, self._fim, self._limite = ler, ao_terminar, limite
-        # aqui, e não na outra linha de execução, para quem chamou receber o OSError
+        self._abrir(comando)     # aqui, e não na outra linha de execução, para quem chamou receber o OSError
+        threading.Thread(target=self._rodar, daemon=True).start()
+
+    def _abrir(self, comando):
+        self._comando = comando
         self._processo = subprocess.Popen(comando, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                           stderr=subprocess.PIPE, creationflags=SEM_JANELA)
-        threading.Thread(target=self._rodar, daemon=True).start()
 
     def _rodar(self):
         try:
             resultado, erro = self._esperar()
+            while self._outros and not self.cancelada and (erro == SEM_VIDEOS or not erro and not resultado):
+                self._abrir(self._outros.pop(0))
+                resultado, erro = self._esperar()
         except Exception as e:               # sem isto a pessoa ficaria esperando para sempre
             logging.exception("Falha ao usar o yt-dlp")
             resultado, erro = None, "Erro inesperado: %s" % e
@@ -119,7 +130,7 @@ def _ler_busca(texto):
             item.update(abrir=endereco, duracao="playlist" + (", %d vídeos" % n if n else ""))
         elif CANAL.search(endereco):
             n = i.get("channel_follower_count")
-            item.update(abrir=CANAL.search(endereco).group() + "/videos", canal="",
+            item.update(abrir=CANAL.search(endereco).group(), canal="",
                         duracao="canal" + (", %s inscritos" % _milhar(n) if n else ""))
         else:
             item["duracao"] = tempo(i["duration"]) if i.get("duration") else "ao vivo ou sem duração"
@@ -137,7 +148,7 @@ def buscar(texto, tipo, ao_terminar, quantos=20):
     if link:
         canal = CANAL.search(link.group())
         if canal or PLAYLIST.search(link.group()) and "v=" not in link.group():
-            return abrir(canal.group() + "/videos" if canal else link.group(), ao_terminar)
+            return abrir(canal.group() if canal else link.group(), ao_terminar)
         alvo = link.group()
     elif FILTROS[tipo]:
         alvo = "https://www.youtube.com/results?" + urllib.parse.urlencode({"search_query": texto, "sp": FILTROS[tipo]})
@@ -149,8 +160,18 @@ def buscar(texto, tipo, ao_terminar, quantos=20):
 
 def abrir(endereco, ao_terminar, quantos=200):
     """Os vídeos de uma playlist ou de um canal, na ordem do YouTube."""
-    return Tarefa(_comando("--flat-playlist", "--playlist-end", str(quantos), "--dump-single-json", "--", endereco),
-                  _ler_busca, ao_terminar, 90)
+    enderecos = [endereco]
+    if CANAL.search(endereco):
+        # Os canais automáticos de artista, que terminam em Topic, não têm a aba de vídeos. A lista
+        # de tudo o que o canal publicou tem o número do canal, com UU no lugar de UC.
+        enderecos = [endereco + "/videos"]
+        numero = re.search(r"/channel/UC([\w-]+)", endereco)
+        if numero:
+            enderecos.append("https://www.youtube.com/playlist?list=UU" + numero.group(1))
+        enderecos += [endereco + "/releases", endereco + "/streams", endereco + "/playlists"]
+    comandos = [_comando("--flat-playlist", "--playlist-end", str(quantos), "--dump-single-json", "--", e)
+                for e in enderecos]
+    return Tarefa(comandos[0], _ler_busca, ao_terminar, 90, comandos[1:])
 
 
 def atualizar(ao_terminar):
