@@ -38,14 +38,15 @@ def vez():
     wx.CallLater(200, d.EndModal, wx.ID_CANCEL)
     d.ShowModal()
     d.Destroy()
-    wx.CallAfter(sujar)
+    del d
+    wx.CallLater(300, sujar)     # depois que o wx apaga de verdade a janela
 
 
 def sujar():
-    lixo[:] = [b"\x11" * n for n in range(560, 3000, 8) for _ in range(12)]
+    lixo[:] = [b"\x11" * n for n in range(400, 1600, 16) for _ in range(400)]
     restam[0] -= 1
     if restam[0]:
-        wx.CallLater(1300, vez)
+        wx.CallLater(1100, vez)
     else:
         print("não caiu", flush=True)
         os._exit(0)
