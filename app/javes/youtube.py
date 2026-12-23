@@ -38,7 +38,7 @@ def _comando(*argumentos):
 def _explicar(saida):
     if "No module named" in saida:
         return "O buscador do YouTube não está instalado. Instale o programa de novo"
-    if "does not have a" in saida or "This playlist does not exist" in saida:
+    if "does not have a" in saida or "playlist does not exist" in saida:
         return SEM_VIDEOS
     if "getaddrinfo" in saida or "timed out" in saida or "Unable to connect" in saida or \
             "Unable to download API page" in saida:
@@ -168,7 +168,7 @@ def abrir(endereco, ao_terminar, quantos=200):
         numero = re.search(r"/channel/UC([\w-]+)", endereco)
         if numero:
             enderecos.append("https://www.youtube.com/playlist?list=UU" + numero.group(1))
-        enderecos += [endereco + "/releases", endereco + "/streams", endereco + "/playlists"]
+        enderecos += [endereco + "/releases", endereco + "/playlists", endereco + "/streams", endereco]
     comandos = [_comando("--flat-playlist", "--playlist-end", str(quantos), "--dump-single-json", "--", e)
                 for e in enderecos]
     return Tarefa(comandos[0], _ler_busca, ao_terminar, 90, comandos[1:])
