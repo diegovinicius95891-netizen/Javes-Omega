@@ -65,7 +65,7 @@ Control N abre outra janela do cliente, para ficar em mais de um servidor ao mes
 O microfone só funciona na janela que está na frente. As outras continuam ouvindo e transmitindo música, e os avisos delas começam com o nome do servidor.
 
 NÃO PERTURBE
-Control Shift N ativa e desativa. Em Preferências, guia Não perturbe, você escolhe a mensagem de status, a resposta automática e o que quer receber em cada situação. A resposta automática vai no máximo uma vez a cada 10 minutos para a mesma pessoa. As mensagens que chegam ficam guardadas na conversa com a pessoa.
+Control Shift N ativa e desativa. Em Preferências, guia Não perturbe, você escolhe a mensagem de status, a resposta automática e o que quer receber em cada situação. Lá você também escolhe de quanto em quanto tempo a resposta automática se repete para a mesma pessoa. Quando você desativa, o programa diz quem mandou mensagem e quantas. Se a pessoa já saiu, ela ainda entra no resumo, mas a conversa dela some.
 
 ATALHOS PRINCIPAIS
 F2 conectar ou desconectar
