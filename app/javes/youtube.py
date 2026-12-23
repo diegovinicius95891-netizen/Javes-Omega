@@ -21,6 +21,7 @@ PLAYLIST = re.compile(r"[?&]list=[\w-]+")
 CANAL = re.compile(r"https?://(?:[\w-]+\.)*youtube\.com/(?:channel/[\w-]+|c/[^/?#]+|user/[^/?#]+|@[^/?#]+)", re.I)
 TIPOS = [("musica", "Músicas e vídeos"), ("playlist", "Playlists"), ("canal", "Canais")]
 FILTROS = {"musica": "", "playlist": "EgIQAw%3D%3D", "canal": "EgIQAg%3D%3D"}     # o mesmo filtro do site
+DE_ARTISTA = re.compile(r"\s+-\s+Topic$")     # canal automático; o YouTube não mostra os vídeos dele em lista
 DO_YOUTUBE = re.compile(r"https?://([\w-]+\.)*(youtube\.com|youtu\.be)/", re.I)
 SEM_JANELA = 0x08000000
 SEM_VIDEOS = "Este canal não tem vídeos para mostrar"
@@ -160,15 +161,8 @@ def buscar(texto, tipo, ao_terminar, quantos=20):
 
 def abrir(endereco, ao_terminar, quantos=200):
     """Os vídeos de uma playlist ou de um canal, na ordem do YouTube."""
-    enderecos = [endereco]
-    if CANAL.search(endereco):
-        # Os canais automáticos de artista, que terminam em Topic, não têm a aba de vídeos. A lista
-        # de tudo o que o canal publicou tem o número do canal, com UU no lugar de UC.
-        enderecos = [endereco + "/videos"]
-        numero = re.search(r"/channel/UC([\w-]+)", endereco)
-        if numero:
-            enderecos.append("https://www.youtube.com/playlist?list=UU" + numero.group(1))
-        enderecos += [endereco + "/releases", endereco + "/playlists", endereco + "/streams", endereco]
+    canal = CANAL.search(endereco)
+    enderecos = [endereco + aba for aba in ("/videos", "/streams", "/releases")] if canal else [endereco]
     comandos = [_comando("--flat-playlist", "--playlist-end", str(quantos), "--dump-single-json", "--", e)
                 for e in enderecos]
     return Tarefa(comandos[0], _ler_busca, ao_terminar, 90, comandos[1:])

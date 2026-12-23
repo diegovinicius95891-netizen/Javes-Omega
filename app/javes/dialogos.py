@@ -1374,6 +1374,11 @@ class DialogoYoutube(Dialogo):
             # o buscador só daria o título; o tocador abre o link sem ele
             erro, resultado = "", [{"titulo": "Vídeo do link", "canal": "", "duracao": "", "endereco": texto,
                                     "abrir": ""}]
+        nome = youtube.DE_ARTISTA.sub("", abrindo["titulo"]) if abrindo else ""
+        if abrindo and nome != abrindo["titulo"] and (erro == youtube.SEM_VIDEOS or not erro and not resultado):
+            self.dizer("O YouTube não mostra os vídeos deste canal. Procurando músicas de " + nome)
+            self._pedir(lambda fim: youtube.buscar(nome, "musica", fim, 50), {**abrindo, "titulo": nome})
+            return
         if erro and erro not in (youtube.SEM_REDE, youtube.SEM_VIDEOS) and not self.atualizou:
             # o YouTube muda de vez em quando, e aí o buscador precisa da versão nova
             self.atualizou = True
