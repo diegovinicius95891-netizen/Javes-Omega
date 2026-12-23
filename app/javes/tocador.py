@@ -1,7 +1,6 @@
 """O tocador oficial do YouTube, em uma janela pequena do programa.
 
-Serve para quando o YouTube não libera o download. É a página de verdade do YouTube, com
-as regras dele, e por isso não precisa de conta nem de cookies. O som é capturado do mesmo
+É a página de verdade do YouTube, com as regras dele, e por isso não precisa de conta. O som é capturado do mesmo
 jeito que o de qualquer outro programa aberto.
 
 A página e o programa conversam por um endereço local: a cada instante ela conta como está
@@ -30,7 +29,6 @@ ERROS = {2: "O endereço do vídeo não é válido", 5: "O tocador do YouTube n�
          101: "O dono deste vídeo só deixa tocar no site do YouTube",
          150: "O dono deste vídeo só deixa tocar no site do YouTube"}
 BAIXINHO = 3                             # volume da página, em por cento
-NAVEGADORES = ("chrome.exe", "msedge.exe", "firefox.exe", "opera.exe", "brave.exe", "vivaldi.exe")
 SEM_SAIDA = (2, 100)                     # erros que a página do vídeo também daria
 SITE = r"""(function () {
   if (window.top !== window || !/(^|\.)youtube\.com$/.test(location.hostname)) return;

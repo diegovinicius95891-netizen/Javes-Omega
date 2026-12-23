@@ -1,3 +1,15 @@
+JAVES_ÔMEGA 1.4.0
+
+FÓRUM SEM NAVEGADOR
+Responder e criar tópico agora são janelas do próprio programa. Você entra com a conta do Clube AGB ali mesmo, com e-mail e senha. A senha não fica guardada.
+A leitura do fórum também mudou, e agora mostra a data de cada mensagem.
+
+VÁRIAS LINHAS NAS MENSAGENS
+No chat e nas mensagens privadas, Shift Enter começa uma linha nova e Enter envia. Na lista, Enter abre a mensagem inteira e Control C copia com as linhas separadas.
+
+YOUTUBE MAIS SIMPLES
+A busca agora vai direto para o tocador do YouTube, dentro do programa. O SoundCloud, o download, o navegador e a guia YouTube das Preferências saíram.
+
 JAVES_ÔMEGA 1.3.0
 
 DOIS VOLUMES NA TRANSMISSÃO

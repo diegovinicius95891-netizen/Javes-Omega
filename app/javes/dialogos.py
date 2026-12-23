@@ -602,6 +602,42 @@ class DialogoInscricoes(Dialogo):
         return ligar, desligar
 
 
+class CampoMensagem(wx.TextCtrl):
+    """Enter envia. Shift Enter começa uma linha nova."""
+
+    def __init__(self, pai, enviar):
+        super().__init__(pai, style=wx.TE_MULTILINE | wx.TE_PROCESS_ENTER)
+        self.SetMinSize((-1, 3 * self.GetCharHeight() + 8))
+        self.enviar = enviar
+        self.Bind(wx.EVT_KEY_DOWN, self.ao_teclar)
+
+    def ao_teclar(self, e):
+        k = e.GetKeyCode()
+        if k in (wx.WXK_RETURN, wx.WXK_NUMPAD_ENTER) and not e.AltDown():
+            if e.ShiftDown():
+                self.WriteText("\n")
+            else:
+                self.enviar()
+        elif k == wx.WXK_TAB and not e.ControlDown():
+            self.Navigate(wx.NavigationKeyEvent.IsBackward if e.ShiftDown() else wx.NavigationKeyEvent.IsForward)
+        else:
+            e.Skip()
+
+
+def em_uma_linha(texto):
+    return " ".join(texto.split("\n")).replace("\r", "") if "\n" in texto else texto
+
+
+def acrescentar(lista, texto):
+    """Na lista cada mensagem fica em uma linha; o texto inteiro vai junto, para copiar e para ler."""
+    lista.Append(em_uma_linha(texto), texto)
+
+
+def inteiro(lista):
+    n = lista.GetSelection()
+    return lista.GetClientData(n) if n != wx.NOT_FOUND else ""
+
+
 class JanelaPrivada(wx.Frame):
     """Conversa privada com um usuário."""
 
@@ -610,13 +646,14 @@ class JanelaPrivada(wx.Frame):
         self.uid, self.enviar, self.ao_fechar = uid, enviar, ao_fechar
         p = wx.Panel(self)
         f = Formulario(p)
-        self.lista = f.lista("&Conversa:", antigas)
+        self.lista = f.lista("&Conversa:")
+        for linha in antigas:
+            acrescentar(self.lista, linha)
         if antigas:
             self.lista.SetSelection(len(antigas) - 1)
-        self.campo = f.rotulado("&Mensagem:", lambda: wx.TextCtrl(p, style=wx.TE_PROCESS_ENTER))
+        self.campo = f.rotulado("&Mensagem:", lambda: CampoMensagem(p, self.mandar))
         f.botao("&Enviar", self.mandar)
         p.SetSizer(f.s)
-        self.campo.Bind(wx.EVT_TEXT_ENTER, lambda e: self.mandar())
         self.Bind(wx.EVT_CHAR_HOOK, self.ao_teclar)
         self.Bind(wx.EVT_CLOSE, self.ao_sair)
         self.campo.SetFocus()
@@ -625,7 +662,11 @@ class JanelaPrivada(wx.Frame):
         if e.GetKeyCode() == wx.WXK_ESCAPE or e.GetKeyCode() == ord("W") and e.ControlDown():
             self.Close()
         elif e.GetKeyCode() == ord("C") and e.ControlDown() and self.FindFocus() is self.lista:
-            copiar(self.lista.GetStringSelection())
+            copiar(inteiro(self.lista))
+        elif e.GetKeyCode() in (wx.WXK_RETURN, wx.WXK_NUMPAD_ENTER) and self.FindFocus() is self.lista:
+            if inteiro(self.lista):
+                with DialogoTexto(self, "Mensagem", inteiro(self.lista)) as d:
+                    d.ShowModal()
         else:
             e.Skip()
 
@@ -634,7 +675,7 @@ class JanelaPrivada(wx.Frame):
         self.Destroy()
 
     def juntar(self, linha):
-        self.lista.Append(linha)
+        acrescentar(self.lista, linha)
         if self.FindFocus() is not self.lista:
             self.lista.SetSelection(self.lista.Count - 1)
 
@@ -800,7 +841,7 @@ class Preferencias(wx.Dialog):
         for nome, montar in (("Geral", self.geral), ("Exibição", self.exibicao), ("Conexão", self.conexao),
                              ("Sistema de som", self.som), ("Eventos sonoros", self.sons),
                              ("Fala", self.fala), ("Não perturbe", self.nao_perturbe),
-                             ("YouTube", self.youtube), ("Atalhos", self.teclado),
+                             ("Atalhos", self.teclado),
                              ("Licença do SDK", self.licenca)):
             p = wx.ScrolledWindow(self.guias, style=wx.TAB_TRAVERSAL | wx.VSCROLL)
             p.SetScrollRate(0, 16)
@@ -990,28 +1031,6 @@ class Preferencias(wx.Dialog):
             f.botao("Selecionar tudo, " + quando, lambda li=lista: li.marcar_todos(True))
             f.botao("Desmarcar tudo, " + quando, lambda li=lista: li.marcar_todos(False))
 
-    YT_LOGINS = [("", "Sem conta"), ("firefox", "Conta que está aberta no Firefox"),
-                 ("arquivo", "Arquivo de cookies")]
-
-    def youtube(self, p, f):
-        f.texto("&Sobre a conta:", "Não precisa mexer aqui. Às vezes o YouTube recusa o download por um tempo, e o "
-                "programa oferece outros caminhos. Se você preferir baixar sempre com uma conta, entre no YouTube pelo "
-                "Firefox e escolha essa opção. O arquivo de cookies é um txt exportado por uma extensão do navegador. "
-                "Ele dá acesso à tua conta, então não mande para ninguém. O YouTube pode limitar contas que "
-                "baixam muito, por isso é melhor usar uma conta secundária.", leitura=True, linhas=True)
-        ids = [i for i, _ in self.YT_LOGINS]
-        self.yt_login = f.escolha("&Conta do YouTube:", [n for _, n in self.YT_LOGINS],
-                                  ids.index(self.cfg["yt_login"]) if self.cfg["yt_login"] in ids else 0)
-        self.yt_cookies = f.texto("&Arquivo de cookies:", self.cfg["yt_cookies"])
-        f.botao("&Procurar arquivo...", self.procurar_cookies)
-
-    def procurar_cookies(self):
-        with wx.FileDialog(self, "Arquivo de cookies do YouTube", wildcard="Arquivos de texto (*.txt)|*.txt",
-                           style=wx.FD_OPEN | wx.FD_FILE_MUST_EXIST) as d:
-            if d.ShowModal() == wx.ID_OK:
-                self.yt_cookies.Value = d.GetPath()
-                self.yt_login.SetSelection(2)
-
     def teclado(self, p, f):
         self.lista_atalhos = f.lista("&Comandos e atalhos:")
         self.lista_atalhos.SetMinSize((440, 320))
@@ -1082,7 +1101,6 @@ class Preferencias(wx.Dialog):
             volume_midia_inicial=self.midia.Value, sons_volume=self.sons_volume.Value,
             sons_pacote=self.pacotes[self.pacote.Selection], sons_desligados=self.lista_sons.desligados(),
             falas_desligadas=self.lista_falas.desligados(), atalhos=self.atalhos,
-            yt_login=self.YT_LOGINS[self.yt_login.Selection][0], yt_cookies=self.yt_cookies.Value.strip(),
             licenca_nome=self.lic_nome.Value.strip(), licenca_chave=self.lic_chave.Value.strip())
         e.Skip()
 
@@ -1185,17 +1203,13 @@ class DialogoPrograma(Dialogo):
 
 
 class DialogoYoutube(Dialogo):
-    """Pesquisa no YouTube ou no SoundCloud. Enter na busca pesquisa; Enter em um resultado transmite."""
+    """Pesquisa no YouTube. Enter na busca pesquisa; Enter em um resultado transmite."""
 
-    def __init__(self, pai, cfg, dizer, ultima="", fonte="", ja=False):
-        super().__init__(pai, "Transmitir música da internet")
-        self.cfg, self.dizer, self.tarefa, self.itens, self.item = cfg, dizer, None, [], None
+    def __init__(self, pai, dizer, ultima=""):
+        super().__init__(pai, "Música do YouTube")
+        self.dizer, self.tarefa, self.itens, self.item, self.atualizou = dizer, None, [], None, False
         self.busca = self.f.rotulado("&Pesquisar, ou colar um link:",
                                      lambda: wx.TextCtrl(self, value=ultima, style=wx.TE_PROCESS_ENTER))
-        fontes = [i for i, _ in youtube.FONTES]
-        fonte = fonte or cfg["musica_fonte"]
-        self.fonte = self.f.escolha("&Onde procurar:", [n for _, n in youtube.FONTES],
-                                    fontes.index(fonte) if fonte in fontes else 0)
         self.f.botao("P&rocurar", self.procurar)
         self.lista = self.f.rotulado("&Resultados:", lambda: wx.ListBox(self, style=wx.LB_SINGLE | wx.WANTS_CHARS))
         self.lista.SetMinSize((520, 220))
@@ -1207,11 +1221,6 @@ class DialogoYoutube(Dialogo):
         self.Bind(wx.EVT_BUTTON, lambda e: self.transmitir(), id=wx.ID_OK)
         self.busca.SetFocus()
         self.busca.SelectAll()
-        if ja:
-            wx.CallAfter(self.procurar)
-
-    def qual_fonte(self):
-        return youtube.FONTES[self.fonte.Selection][0]
 
     def ao_teclar(self, e):
         if e.GetKeyCode() in (wx.WXK_RETURN, wx.WXK_NUMPAD_ENTER):
@@ -1223,11 +1232,17 @@ class DialogoYoutube(Dialogo):
         texto = self.busca.Value.strip()
         if not texto:
             return
+        if youtube.LINK.match(texto) and not youtube.DO_YOUTUBE.match(texto):
+            avisar(self, "Este link não é do YouTube.")
+            return
         self.cancelar()
-        self.dizer("Procurando no " + youtube.FONTES[self.fonte.Selection][1])
+        self.dizer("Procurando")
+        self._rodar(youtube.buscar, texto, self.chegou)
+
+    def _rodar(self, funcao, *argumentos):
+        *argumentos, chegou = argumentos
         try:
-            self.tarefa = youtube.buscar(texto, lambda r, erro: wx.CallAfter(self.chegou, r, erro), self.cfg,
-                                         fonte=self.qual_fonte())
+            self.tarefa = funcao(*argumentos, lambda r, erro: wx.CallAfter(chegou, r, erro))
         except OSError as erro:
             self.dizer("Não consegui abrir o buscador: %s" % erro)
 
@@ -1235,6 +1250,12 @@ class DialogoYoutube(Dialogo):
         if not self:          # a janela já fechou
             return
         self.tarefa = None
+        if erro and erro != youtube.SEM_REDE and not self.atualizou:
+            # o YouTube muda de vez em quando, e aí o buscador precisa da versão nova
+            self.atualizou = True
+            self.dizer("A busca falhou. Estou atualizando o buscador, aguarde")
+            self._rodar(youtube.atualizar, lambda r, e: self and self.procurar())
+            return
         if erro or not resultado:
             self.dizer(erro or "Nenhum resultado")
             avisar(self, erro or "Nenhum resultado.")
@@ -1256,6 +1277,125 @@ class DialogoYoutube(Dialogo):
         if self.tarefa:
             self.tarefa.cancelar()
             self.tarefa = None
+
+
+# ------------------------------------------------------------------- fórum
+class DialogoEnvio(Dialogo):
+    """Janela que só fecha quando o servidor confirma. Se falhar, o que foi escrito continua nela."""
+
+    def __init__(self, pai, titulo, dizer, em_fundo):
+        super().__init__(pai, titulo)
+        self.dizer, self.em_fundo, self.resultado, self.ocupada = dizer, em_fundo, None, False
+
+    def pronta(self, rotulo, foco):
+        self.concluir()
+        self.FindWindow(wx.ID_OK).SetLabel(rotulo)
+        self.Bind(wx.EVT_BUTTON, lambda e: self.confirmar(), id=wx.ID_OK)
+        self.Bind(wx.EVT_BUTTON, self.ao_cancelar, id=wx.ID_CANCEL)
+        self.Bind(wx.EVT_CLOSE, self.ao_cancelar)
+        foco.SetFocus()
+
+    def ao_cancelar(self, _e):
+        """O que já saiu não volta: fechar no meio faria a pessoa mandar duas vezes."""
+        if self.ocupada:
+            self.dizer("Ainda estou esperando a resposta do Clube AGB")
+        else:
+            self.EndModal(wx.ID_CANCEL)
+
+    def confirmar(self):
+        raise NotImplementedError
+
+    def faltou(self, campo, texto):
+        self.dizer(texto)
+        campo.SetFocus()
+
+    def mandar(self, funcao, aviso, foco):
+        if self.ocupada:
+            return
+        self.ocupada = True
+        self.dizer(aviso)
+
+        def chegou(resultado, erro):
+            if not self:                 # a pessoa fechou a janela
+                return
+            self.ocupada = False
+            if erro:
+                avisar(self, erro + ".", self.Title)
+                foco.SetFocus()
+                return
+            self.resultado = resultado
+            self.EndModal(wx.ID_OK)
+        self.em_fundo(funcao, chegou)
+
+
+class DialogoEntrarClube(DialogoEnvio):
+    def __init__(self, pai, dizer, em_fundo, conta, permissoes, email):
+        super().__init__(pai, "Entrar com o Clube AGB", dizer, em_fundo)
+        self.conta = conta
+        self.f.texto("&O que você autoriza:", "Este programa vai poder: %s.\nA tua senha vai direto para o Clube "
+                     "AGB e não fica guardada. Você entra de novo quando abrir o programa outra vez, ou depois de "
+                     "oito horas." % "; ".join(permissoes), leitura=True, linhas=True)
+        self.email = self.f.texto("&E-mail da conta do Clube AGB:", email)
+        self.senha = self.f.texto("&Senha:", senha=True)
+        self.pronta("&Autorizar e entrar", self.senha if email else self.email)
+
+    def confirmar(self):
+        email, senha = self.email.Value.strip(), self.senha.Value
+        if not email:
+            self.faltou(self.email, "Falta o e-mail")
+        elif not senha:
+            self.faltou(self.senha, "Falta a senha")
+        elif not self.ocupada:
+            self.senha.Clear()
+            self.mandar(lambda: self.conta.entrar(email, senha), "Entrando", self.senha)
+
+
+class DialogoRegras(DialogoEnvio):
+    def __init__(self, pai, dizer, em_fundo, conta, versao, sha, texto):
+        super().__init__(pai, "Regras do fórum", dizer, em_fundo)
+        self.conta, self.sha = conta, sha
+        self.regras = self.f.texto("&Leia antes de participar, versão %s:" % versao, texto, leitura=True, linhas=True)
+        self.regras.SetMinSize((560, 320))
+        self.pronta("Li e &aceito as regras", self.regras)
+        self.regras.SetInsertionPoint(0)
+
+    def confirmar(self):
+        self.mandar(lambda: self.conta.aceitar(self.sha), "Registrando", self.regras)
+
+
+class DialogoEscreverForum(DialogoEnvio):
+    """Resposta ou tópico novo. Enter faz uma linha nova; Control Enter envia."""
+
+    def __init__(self, pai, titulo, dizer, em_fundo, enviar, limites, com_titulo, rascunho):
+        super().__init__(pai, titulo, dizer, em_fundo)
+        self.enviar, self.limites = enviar, limites
+        self.titulo = self.f.texto("&Título:", rascunho[0]) if com_titulo else None
+        self.texto = self.f.texto("&Mensagem. Control Enter envia:", rascunho[1], linhas=True)
+        self.texto.SetMinSize((560, 240))
+        self.pronta("&Enviar", self.titulo or self.texto)
+        self.Bind(wx.EVT_CHAR_HOOK, self.ao_teclar)
+
+    def ao_teclar(self, e):
+        if e.GetKeyCode() in (wx.WXK_RETURN, wx.WXK_NUMPAD_ENTER) and e.ControlDown():
+            self.confirmar()
+        else:
+            e.Skip()
+
+    def rascunho(self):
+        return self.titulo.Value if self.titulo else "", self.texto.Value
+
+    def confirmar(self):
+        titulo, texto = (t.strip() for t in self.rascunho())
+        if self.titulo and not titulo:
+            self.faltou(self.titulo, "Falta o título")
+        elif len(titulo) > self.limites[0]:
+            self.faltou(self.titulo, "O título passou de %d letras" % self.limites[0])
+        elif not texto:
+            self.faltou(self.texto, "Falta a mensagem")
+        elif len(texto) > self.limites[1]:
+            self.faltou(self.texto, "A mensagem passou de %d letras" % self.limites[1])
+        else:
+            self.mandar(lambda: self.enviar(titulo, texto), "Enviando", self.texto)
 
 
 class ListaTransmissao(wx.ListBox):

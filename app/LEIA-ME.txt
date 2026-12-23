@@ -20,18 +20,16 @@ A JANELA, NA ORDEM DO TAB
 Lista de canais, volume principal, ganho do microfone, nível de ativação de voz (só com a ativação por voz ligada), a lista da transmissão (só enquanto você transmite) e as guias Chat, Arquivos, Mídia e Fórum. Control Page Down e Control Page Up trocam de guia. Com uma janela só do cliente, Control Tab também troca.
 Em todos os controles de volume, seta para baixo diminui e seta para cima aumenta.
 Na lista de canais, Enter em um canal entra nele. Enter no canal em que você já está sai dele. Enter em um usuário abre a conversa privada. A tecla Aplicações abre as opções do item.
-No histórico do chat, Enter em uma linha com link abre o link. Control C copia a linha.
+No histórico do chat, Enter em uma linha com link abre o link. Sem link, abre a mensagem inteira para ler linha por linha. Control C copia.
+Ao escrever, no chat e nas mensagens privadas, Shift Enter começa uma linha nova e Enter envia. Também dá para colar um texto de várias linhas.
 
 TRANSMITIR, NO ALT Y
-Música do YouTube ou do SoundCloud: digite a busca ou cole um link, escolha onde procurar, aperte Enter, escolha na lista e aperte Enter de novo. Só o som é transmitido. O programa baixa o áudio antes de tocar, e assim não tem anúncio. A lista da transmissão já aparece durante o download, com a porcentagem e a opção de cancelar.
-A música é apagada do computador quando acaba ou quando você para.
-Às vezes o YouTube recusa o download por um tempo. O programa então pergunta o que fazer: procurar a mesma música no SoundCloud, tentar de novo, usar o tocador do YouTube dentro do programa ou abrir no navegador. Nos dois últimos pode ter anúncio. A música seguinte tenta o download de novo.
-No tocador do YouTube, se a página ficar esperando uma resposta, use Ir para o tocador do YouTube, no Alt Y. No navegador, a pausa e o tempo são controlados na página, e a aba da música anterior precisa ser fechada.
-No SoundCloud, algumas músicas são protegidas ou só têm um trecho, e o programa não toca essas. Escolha outro resultado da busca.
+Música do YouTube: digite a busca ou cole um link do YouTube, aperte Enter, escolha na lista e aperte Enter de novo. A música toca no tocador do YouTube, dentro do programa, e a sala ouve. Não precisa de conta nem de navegador. Como é o tocador oficial, pode ter anúncio.
+Às vezes o YouTube pede uma confirmação antes de tocar. O programa avisa e te leva até a janela do tocador. Depois que você responder ali, a música começa sozinha. Para voltar àquela janela quando quiser, use Ir para o tocador do YouTube, no Alt Y.
 Áudio do computador: todos os programas menos este, com ou sem o microfone, ou um programa aberto que você escolhe. No modo de todos os programas, a voz do NVDA também vai junto. Precisa do Windows 10 versão 2004 ou mais novo.
 Arquivo do computador: toca um arquivo de mídia.
 Enquanto você transmite, aparece uma lista antes das guias. Setas para cima e para baixo andam nela. Setas para a esquerda e a direita mudam o tempo, o volume, o microfone e o programa. Control com seta para cima ou para baixo muda o volume na sala em qualquer linha. Com Shift junto, muda o volume para mim.
-São dois volumes: na sala é o quanto os outros ouvem, e para mim é o quanto você ouve da tua própria transmissão. No áudio do computador e no navegador, o volume para você fica no próprio programa que está tocando. Mas ali, se você abaixar, a sala também pode ouvir mais baixo. Enter pausa, para, atualiza a lista de programas ou troca de programa.
+São dois volumes: na sala é o quanto os outros ouvem, e para mim é o quanto você ouve da tua própria transmissão. No áudio do computador, o volume para você fica no próprio programa que está tocando. Mas ali, se você abaixar, a sala também pode ouvir mais baixo. Enter pausa, para, atualiza a lista de programas ou troca de programa.
 
 USUÁRIOS ONLINE E MOVER
 Control Shift U mostra todos os usuários do servidor, com apelido, conta e status. Enter manda mensagem. A tecla Aplicações abre as opções: volume, mudo, informações, operador, mover, chutar e banir, do canal ou do servidor. Só aparecem as opções que você tem direito de usar com aquela pessoa.
@@ -45,7 +43,8 @@ Quem é administrador e intercepta mensagens privadas continua vendo essas na gu
 
 FÓRUM
 A guia Fórum mostra o fórum da Audio Games Brasil. Enter abre a categoria, o tópico ou a mensagem inteira. Backspace volta. Control C copia. Para ler não precisa de conta, e aparece só o que é público.
-Para responder ou criar um tópico, use o botão no fim da guia. Ele abre a página do fórum dentro do programa, e você entra com a conta do Clube AGB nela. Ao criar um tópico, escolha a categoria na própria página. O programa não vê nem guarda a tua senha. Ao fechar a janela, a lista é atualizada.
+Para responder, abra o tópico e use o botão Responder neste tópico. Para criar um tópico, escolha ou abra a categoria e use Criar tópico nesta categoria. Na janela de escrever, Enter faz uma linha nova e Control Enter envia. O que você publica pode passar por moderação antes de aparecer. Se você cancelar, o texto volta quando abrir de novo, até fechar o programa.
+Para participar, você entra com a conta do Clube AGB em uma janela do próprio programa. A senha vai direto para o Clube AGB, e o programa não guarda. Só o e-mail fica guardado. A entrada vale até você sair, fechar o programa ou passar oito horas. Na primeira vez, o programa mostra as regras do fórum para você aceitar.
 
 VÁRIAS JANELAS DO CLIENTE
 Control N abre outra janela do cliente, para ficar em mais de um servidor ao mesmo tempo. Control Tab e Control Shift Tab alternam entre elas, e Control W fecha a que está na frente. Alt F4 sai do programa inteiro.

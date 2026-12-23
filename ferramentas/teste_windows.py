@@ -31,15 +31,25 @@ ok("sons", bool(pastas.achar_sons()))
 
 from javes import forum  # noqa: E402
 
-cats = forum.categorias()
+cats, _ = forum.categorias()
 print("fórum:", len(cats), [c["texto"][:70] for c in cats[:3]])
 ok("categorias do fórum", len(cats) > 5 and all(c["id"] for c in cats))
-tops = next((t for t in map(lambda c: forum.topicos(c["endereco"]), cats) if t), [])
+tops = next((t for t in (forum.topicos(c["id"])[0] for c in cats) if t), [])
 print([t["texto"] for t in tops[:4]])
 ok("tópicos do fórum", bool(tops))
-msgs = forum.mensagens(tops[-1]["endereco"]) if tops else []
-print([(m["titulo"], m["autor"], len(m["corpo"])) for m in msgs[:4]])
+msgs, fechado = forum.mensagens(tops[-1]["id"]) if tops else ([], False)
+print([(m["titulo"], len(m["corpo"])) for m in msgs[:4]], "fechado:", fechado)
 ok("mensagens do fórum", bool(msgs) and all(m["autor"] and m["corpo"] for m in msgs))
+print("permissões:", forum.conta.permissoes())
+versao, sha, texto = forum.regras()
+print("regras:", versao, sha[:12], len(texto))
+ok("regras do fórum", len(sha) == 64 and len(texto) > 1000)
+try:
+    forum.conta.entrar("teste@example.com", "senha-que-nao-existe")
+    ok("conta inventada não entra", False)
+except forum.ErroForum as e:
+    print("recusa:", e)
+    ok("conta inventada não entra", not forum.conta.aberta())
 
 app = wx.App()
 laco = wx.GUIEventLoop()
@@ -112,12 +122,6 @@ if t.estado["estado"] == 1:
 else:
     print("AVISO: o YouTube não tocou neste computador do GitHub; pausar e avançar não foram testados")
 t.fechar()
-rodar(1)
-j = forum.JanelaForum(principal, forum.para_participar("mensagens", 3), lambda: None)
-rodar(12, lambda: "login" in j.web.GetCurrentURL())
-print("janela do fórum:", j.web.GetCurrentURL(), "|", j.web.GetCurrentTitle())
-ok("a janela do fórum abre a página de entrada", "audiogames.com.br" in j.web.GetCurrentURL())
-j.Close()
 rodar(1)
 sys.stdout.flush()
 os._exit(1 if falhas else 0)

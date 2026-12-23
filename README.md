@@ -10,7 +10,8 @@ O SDK e os sons do TeamTalk são da BearWare.dk e não estão neste repositório
 
 - `app/Javes_Omega.pyw` abre o programa.
 - `app/javes/principal.py`: janela, menus e eventos. `dialogos.py`: diálogos e preferências. `nucleo.py`: som e ligação com o SDK.
-- `app/javes/youtube.py` baixa a música, e `tocador.py` abre o tocador oficial quando o download é recusado.
+- `app/javes/youtube.py` procura a música, e `tocador.py` toca no tocador oficial do YouTube.
+- `app/javes/forum.py` fala com a API do Clube AGB para aplicativos nativos. O identificador do aplicativo é público e não tem segredo.
 - `app/javes/captura.py` captura o áudio do computador.
 - `app/javes/atualizador.py` e `ferramentas/iniciador.c` cuidam das atualizações.
 

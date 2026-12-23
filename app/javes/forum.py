@@ -1,186 +1,223 @@
-"""Lê o fórum da Audio Games Brasil pelas páginas públicas dele, sem precisar de conta.
+"""O fórum da Audio Games Brasil, pela API do Clube AGB para aplicativos nativos.
 
-A API do Clube AGB só faz o login e informa nome e e-mail; ela não tem fórum. Por isso
-responder e criar tópico abrem a página do próprio fórum em uma janela do programa. A
-senha é digitada nessa página, e o programa não a vê nem guarda.
+Ler é público. Para participar, a pessoa entra com a conta do Clube em uma janela do
+programa: a senha vai uma vez, por HTTPS, para o servidor do Clube, e não é guardada. O
+acesso que ele devolve vale no máximo oito horas e fica só na memória.
+
+O identificador do aplicativo é público. Aplicativo nativo não tem segredo.
 """
-import html.parser
+import http.client
+import json
+import logging
 import re
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
-
-import wx
+from datetime import datetime
 
 from . import VERSAO
 
-SITE = "https://www.audiogames.com.br"
-CATEGORIAS = SITE + "/forum/categorias/"
-_BLOCOS = {"p", "div", "li", "blockquote", "pre", "h3", "h4", "h5", "h6", "tr"}
+API = "https://www.audiogames.com.br/api/"
+APLICATIVO = "agb_native_5d848f4bcd3ad966bf408fef1dd20e42"
+PERMISSOES = {"forum:read", "forum:write"}
+POR_PAGINA = 20                          # o máximo que a API aceita
+PAGINAS = 10
+LIMITE_TITULO, LIMITE_TEXTO = 180, 100000
+DUVIDA = ("A conexão caiu na hora de enviar, e não dá para saber se chegou. "
+          "Confira no fórum antes de enviar de novo")
 
 
 class ErroForum(Exception):
     pass
 
 
-class _Leitor(html.parser.HTMLParser):
-    """Separa os <article> dentro de <main>: título, endereço do título e parágrafos."""
+class _SemDesvio(urllib.request.HTTPRedirectHandler):
+    """O acesso da pessoa nunca segue para outro endereço."""
+
+    def redirect_request(self, *a):
+        return None
+
+
+_abrir = urllib.request.build_opener(_SemDesvio).open
+
+
+class Conta:
+    """Quem está usando o fórum. Vale para todas as janelas do cliente."""
 
     def __init__(self):
-        super().__init__(convert_charrefs=True)
-        self.artigos, self.proxima, self.dentro = [], "", False
-        self.atual = self.titulo = self.link = None
-        self.ignorar = 0
+        self.limpar()
 
-    def handle_starttag(self, tag, attrs):
-        a = dict(attrs)
-        if tag == "main":
-            self.dentro = True
-        elif not self.dentro:
-            return
-        elif tag in ("script", "style"):
-            self.ignorar += 1
-        elif tag == "article":
-            self.atual = {"titulo": "", "endereco": "", "partes": [""]}
-        elif tag == "a":
-            self.link = [a.get("href") or "", ""]
-            if "next" in (a.get("rel") or "").split():
-                self.proxima = a.get("href") or ""
-        if self.atual is None:
-            return
-        if tag == "h2":
-            self.titulo = True
-        elif tag == "br":
-            self.atual["partes"][-1] += "\n"
-        elif tag == "img" and a.get("alt"):
-            self.atual["partes"][-1] += " imagem: %s " % a["alt"]
-        elif tag in _BLOCOS and self.atual["partes"][-1].strip():
-            self.atual["partes"].append("")
+    def limpar(self):
+        self._acesso = self._prova = self.nome = ""
+        self.aceitou = self.suspensa = False
+        self._vence = 0
 
-    def handle_endtag(self, tag):
-        if tag == "main":
-            self.dentro = False
-        elif tag in ("script", "style") and self.ignorar:
-            self.ignorar -= 1
-        elif tag == "article" and self.atual is not None:
-            self.atual["partes"] = [p for p in map(_limpar, self.atual["partes"]) if p]
-            self.artigos.append(self.atual)
-            self.atual = None
-        elif tag == "h2":
-            self.titulo = None
-        elif tag == "a" and self.link:
-            endereco, texto = self.link
-            self.link = None
-            if self.atual is not None and self.titulo:
-                self.atual["endereco"] = endereco
-            elif self.atual is not None and endereco.startswith("http") and endereco != texto.strip():
-                self.atual["partes"][-1] += " (%s)" % endereco
-            elif self.atual is None and texto.strip().lower().startswith(("próxima", "proxima")):
-                self.proxima = endereco
+    def aberta(self):
+        if self._acesso and time.monotonic() >= self._vence:
+            self.limpar()
+        return bool(self._acesso)
 
-    def handle_data(self, dados):
-        if not self.dentro or self.ignorar:
-            return
-        if self.link:
-            self.link[1] += dados
-        if self.atual is None:
-            return
-        if self.titulo:
-            self.atual["titulo"] += dados
-        else:
-            self.atual["partes"][-1] += re.sub(r"\s+", " ", dados)
+    def _perfil(self, dados):
+        p = dados["profile"]
+        self.nome = str(p["name"])
+        self.aceitou, self.suspensa = bool(p["terms_accepted"]), bool(p["participation_suspended"])
 
+    def permissoes(self):
+        """O que o Clube diz que este programa pode fazer, para a pessoa autorizar."""
+        d = _pedir("native.php", {"action": "application", "client_id": APLICATIVO, "scope": _escopo()})
+        if d["application"]["id"] != APLICATIVO or set(d["scope"].split()) != PERMISSOES:
+            raise ErroForum("O cadastro do programa no Clube AGB mudou, e por segurança não vou continuar")
+        return [str(p["label"]) for p in d["permissions"]]
 
-def _limpar(texto):
-    return "\n".join(li for li in (" ".join(p.split()) for p in texto.split("\n")) if li)
+    def entrar(self, email, senha):
+        d = _pedir("native.php", {"action": "login", "client_id": APLICATIVO, "scope": _escopo(),
+                                  "permissions_confirmed": True, "email": email, "password": senha})
+        self.limpar()
+        if set(d["scope"].split()) != PERMISSOES:
+            raise ErroForum("O Clube AGB respondeu com permissões diferentes das pedidas")
+        self._perfil(d)
+        self._acesso, self._prova = str(d["access_token"]), str(d["csrf_token"])
+        self._vence = time.monotonic() + min(28800, int(d["expires_in"]))
+
+    def sair(self):
+        """Encerra no servidor também. Devolve False se ele não confirmou."""
+        acesso = self._acesso if self.aberta() else ""
+        self.limpar()
+        if acesso:
+            try:
+                _pedir("native.php", {"action": "logout"}, acesso)
+            except ErroForum:
+                return False
+        return True
+
+    def aceitar(self, sha):
+        self._perfil(self._com_conta("native.php", {"action": "accept_terms", "accepted": True,
+                                                    "rules_sha256": sha}, envio=True))
+
+    def responder(self, topico, texto):
+        return self._participar({"action": "post_create", "topic_id": topico, "body": texto})
+
+    def criar(self, categoria, titulo, texto):
+        return self._participar({"action": "topic_create", "category_id": categoria, "title": titulo, "body": texto})
+
+    def _participar(self, dados):
+        dados["csrf_token"] = self._prova
+        return str(self._com_conta("forum_participate.php", dados, envio=True).get("message") or "Enviado")
+
+    def _com_conta(self, pagina, dados, envio=False):
+        if not self.aberta():
+            raise ErroForum("A tua entrada no Clube AGB venceu. Entre de novo")
+        return _pedir(pagina, dados, self._acesso, envio)
 
 
-def _endereco(href):
-    """Só segue endereços do próprio fórum."""
-    completo = urllib.parse.urljoin(SITE, href)
-    p = urllib.parse.urlsplit(completo)
-    if p.scheme != "https" or p.hostname != "www.audiogames.com.br" or not p.path.startswith("/forum/"):
-        raise ErroForum("Este endereço não é do fórum")
-    return completo
+conta = Conta()
 
 
-def _ler(endereco, paginas=10):
-    artigos, vistos = [], set()
-    while endereco and endereco not in vistos and len(vistos) < paginas:
-        vistos.add(endereco)
-        pedido = urllib.request.Request(_endereco(endereco), headers={"User-Agent": "Javes_Omega/" + VERSAO})
+def _escopo():
+    return " ".join(sorted(PERMISSOES))
+
+
+def _pedir(pagina, dados=None, acesso="", envio=False):
+    """Fala com a API e devolve a resposta. O envio nunca é repetido sozinho, para não duplicar."""
+    cabecalhos = {"Accept": "application/json", "User-Agent": "Javes_Omega/" + VERSAO}
+    corpo = None
+    if dados is not None:
+        corpo = json.dumps(dados).encode("utf-8")
+        cabecalhos["Content-Type"] = "application/json"
+    if acesso:
+        cabecalhos["Authorization"] = "Bearer " + acesso
+    pedido = urllib.request.Request(API + pagina, data=corpo, headers=cabecalhos)
+    codigo = 200
+    try:
         try:
-            with urllib.request.urlopen(pedido, timeout=20) as r:
-                texto = r.read(4 << 20).decode("utf-8", "replace")
+            with _abrir(pedido, timeout=20) as r:
+                texto = r.read(4 << 20)
         except urllib.error.HTTPError as e:
-            raise ErroForum("Esta página do fórum não existe mais" if e.code == 404 else
-                            "O fórum respondeu com o erro %d" % e.code) from e
-        except OSError as e:
-            raise ErroForum("Não consegui abrir o fórum. Confira a internet") from e
-        leitor = _Leitor()
-        leitor.feed(texto)
-        leitor.close()
-        if "<main" not in texto:
-            raise ErroForum("O fórum mudou de formato, e o programa precisa ser atualizado")
-        artigos += leitor.artigos
-        endereco = leitor.proxima and urllib.parse.urljoin(endereco, leitor.proxima)
-    return artigos
+            codigo, texto = e.code, e.read(1 << 20)
+    except urllib.error.URLError as e:       # nem chegou a conectar
+        logging.error("Fórum, %s: %s", pagina.split("?")[0], e)
+        raise ErroForum(DUVIDA if envio and isinstance(e.reason, TimeoutError) else
+                        "Não consegui falar com o Clube AGB. Confira a internet") from e
+    except (OSError, http.client.HTTPException) as e:
+        logging.error("Fórum, %s: %s", pagina.split("?")[0], e)
+        raise ErroForum(DUVIDA if envio else "O Clube AGB não respondeu. Tente de novo") from e
+    try:
+        d = json.loads(texto)
+        if d["api_version"] != 1:
+            raise ValueError(d["api_version"])
+        certo = codigo == 200 and d["ok"] is True
+    except (ValueError, KeyError, TypeError) as e:
+        logging.error("Fórum, %s, código %d, resposta que não entendi: %r", pagina.split("?")[0], codigo, texto[:300])
+        if codigo in (429, 503):
+            raise ErroForum("O fórum está ocupado ou em manutenção. Tente daqui a pouco") from e
+        raise ErroForum(DUVIDA if envio and codigo == 200 else
+                        "O Clube AGB respondeu de um jeito que não entendi, com o código %d" % codigo) from e
+    if certo:
+        return d
+    logging.error("Fórum, %s, código %d: %s", pagina.split("?")[0], codigo, d.get("code"))
+    if acesso and (codigo == 401 or d.get("code") in ("application_denied", "insufficient_scope")):
+        conta.limpar()
+    raise ErroForum(str(d.get("error") or "O Clube AGB recusou, com o código %d" % codigo).rstrip("."))
 
 
-def _numero(endereco):
-    m = re.search(r"/(?:categorias|topicos)/(\d+)", endereco)
-    return int(m.group(1)) if m else 0
+def _ler(recurso, numero=0, do_fim=False):
+    """Junta as páginas. Em um tópico muito longo, ficam as últimas."""
+    def pagina(n):
+        campos = {"resource": recurso, "page": n, "limit": POR_PAGINA}
+        if numero:
+            campos["id"] = numero
+        return _pedir("forum_public.php?" + urllib.parse.urlencode(campos))
+    primeira = pagina(1)
+    total = int(primeira["pagination"]["pages"])
+    comeco = max(1, total - PAGINAS + 1) if do_fim else 1
+    itens = list(primeira["items"]) if comeco == 1 else []
+    for n in range(max(2, comeco), min(total, comeco + PAGINAS - 1) + 1):
+        itens += pagina(n)["items"]
+    return itens, primeira.get("context") or {}
 
 
-def categorias():
-    return [{"titulo": _limpar(a["titulo"]), "endereco": a["endereco"], "id": _numero(a["endereco"]),
-             "texto": ". ".join([_limpar(a["titulo"])] + a["partes"])}
-            for a in _ler(CATEGORIAS) if a["endereco"]]
+def _quando(texto):
+    try:
+        return datetime.fromisoformat(texto).strftime("%d/%m/%Y %H:%M")
+    except (TypeError, ValueError):
+        return ""
 
 
-def topicos(endereco):
+def _linha(*partes):
+    return ". ".join(p.rstrip(".") for p in partes if p)
+
+
+def categorias(_numero=0):
+    return [{"titulo": c["title"], "id": int(c["id"]), "texto": _linha(c["title"], c.get("description") or "")}
+            for c in _ler("categories")[0]], False
+
+
+def topicos(categoria):
     saida = []
-    for a in _ler(endereco):
-        if a["endereco"]:
-            titulo = _limpar(a["titulo"])
-            detalhes = [re.sub(r"^1 mensagens públicas", "1 mensagem", p).replace("mensagens públicas", "mensagens")
-                        .rstrip(".") for p in a["partes"]]
-            saida.append({"titulo": titulo, "endereco": a["endereco"], "id": _numero(a["endereco"]),
-                          "texto": ". ".join([titulo] + detalhes)})
-    return saida
+    for t in _ler("topics", categoria)[0]:
+        n = int(t.get("posts") or 0)
+        saida.append({"titulo": t["title"], "id": int(t["id"]), "texto": _linha(
+            t["title"], "Por " + t["author"] if t.get("author") else "",
+            "%d mensagem" % n if n == 1 else "%d mensagens" % n, _quando(t.get("created_at")))})
+    return saida, False
 
 
-def mensagens(endereco):
+def mensagens(topico):
+    """As mensagens e se o tópico está fechado para respostas."""
+    itens, contexto = _ler("posts", topico, do_fim=True)
     saida = []
-    for a in _ler(endereco):
-        partes = [p for p in a["partes"] if not p.startswith("Mencionar ")]
-        autor = ""
-        if partes and partes[0].startswith("Por "):
-            autor = partes.pop(0)[4:].rstrip(".")
-        corpo = "\n".join(partes)
-        saida.append({"titulo": _limpar(a["titulo"]), "autor": autor, "corpo": corpo, "endereco": "", "id": 0,
-                      "texto": "%s: %s" % (autor or _limpar(a["titulo"]), " ".join(corpo.split()))})
-    return saida
+    for m in itens:
+        autor, corpo = m.get("author") or "Sem nome", re.sub(r"\r\n?", "\n", m.get("text") or "").strip()
+        quando = _quando(m.get("created_at"))
+        saida.append({"titulo": "Mensagem de " + autor + (", " + quando if quando else ""), "autor": autor,
+                      "corpo": corpo, "id": int(m["id"]),
+                      "texto": "%s: %s" % (autor, " ".join(corpo.split())) + (", " + quando if quando else "")})
+    return saida, bool(contexto.get("frozen"))
 
 
-class JanelaForum(wx.Frame):
-    """A página do fórum dentro do programa, para entrar na conta, responder e criar tópico."""
-
-    def __init__(self, pai, endereco, ao_fechar):
-        import wx.html2 as web
-        super().__init__(pai, title="Fórum Audio Games Brasil", size=(900, 680))
-        self.web = web.WebView.New(self, url=endereco, backend=web.WebViewBackendEdge)
-        self.web.Bind(web.EVT_WEBVIEW_NEWWINDOW, lambda e: wx.LaunchDefaultBrowser(e.GetURL()))
-        self.Bind(wx.EVT_CLOSE, lambda e: (ao_fechar(), self.Destroy()))
-        self.CentreOnParent()
-        self.Show()
-        self.web.SetFocus()
-
-
-def para_participar(nivel, numero):
-    """A página do fórum para criar tópico em uma categoria ou responder a um tópico."""
-    if nivel == "mensagens":
-        return "%s/forum/reply.php?topic=%d" % (SITE, numero)
-    if nivel == "topicos":
-        return "%s/forum/new-topic.php?category_id=%d" % (SITE, numero)
-    return SITE + "/forum/"
+def regras():
+    """(versão, código que confirma o texto aceito, texto inteiro)."""
+    d = _pedir("native.php", {"action": "rules"})
+    return (str(d["version"]), str(d["sha256"]),
+            "\n\n".join("%s\n%s" % (c["title"], c["text"]) for c in d["clauses"]))

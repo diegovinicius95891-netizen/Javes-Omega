@@ -103,7 +103,7 @@ COMANDOS = [
     ("&Servidor", "", "propriedades", "&Propriedades do servidor...", "F9", False),
     ("&Servidor", "", "salvar_servidor", "&Salvar configuração", "Ctrl+Shift+S", False),
     ("&Servidor", "", "estatisticas", "&Estatísticas do servidor...", "Shift+F9", False),
-    ("Transmitir (&Y)", "", "youtube", "&Música do YouTube ou do SoundCloud...", "", False),
+    ("Transmitir (&Y)", "", "youtube", "&Música do YouTube...", "", False),
     ("Transmitir (&Y)", "&Áudio do computador", "pc_tudo:1", "&Todos os programas, menos este, com o microfone", "", False),
     ("Transmitir (&Y)", "&Áudio do computador", "pc_tudo:0", "Todos os programas, menos este, &sem o microfone", "", False),
     ("Transmitir (&Y)", "&Áudio do computador", "pc_programa", "Um &programa aberto...", "", False),
@@ -112,7 +112,6 @@ COMANDOS = [
     ("Transmitir (&Y)", "", "parar_transmissao", "Pa&rar a transmissão", "", False),
     ("Transmitir (&Y)", "", "ir_transmissao", "&Ir para a lista da transmissão", "", False),
     ("Transmitir (&Y)", "", "ir_tocador", "Ir para o &tocador do YouTube", "", False),
-    ("Transmitir (&Y)", "", "atualizar_yt", "Atualizar o &buscador do YouTube", "", False),
     ("A&juda", "", "ajuda", "&Manual", "F1", False),
     ("A&juda", "", "novidades_ajuda", "&Novidades desta versão", "", False),
     ("A&juda", "", "atualizacao_automatica", "Atualização a&utomática", "", True),
@@ -170,10 +169,9 @@ class Principal(wx.Frame):
         self.ao_vivo = None              # captura.AoVivo, quando a transmissão é do computador
         self.programas, self.programa_escolhido = [], 0
         self.mic_tx = None               # True aberto, False fechado, None como a pessoa deixou
-        self.baixando, self.preparando, self.ultima_busca = None, False, ""
-        self.tocador = None              # tocador.Tocador, quando o YouTube não libera o download
+        self.preparando, self.ultima_busca = False, ""
+        self.tocador = None              # tocador.Tocador, enquanto toca uma música do YouTube
         self.passos = 0
-        self.baixa = None                # {"titulo", "por"}, enquanto uma música é baixada
         self.np = None                   # status anterior, enquanto o não perturbe está ativado
         self.np_avisados = {}            # usuário -> hora da última resposta automática
         self.fala.filtro = self.n.filtro = self.recebe
@@ -303,10 +301,9 @@ class Principal(wx.Frame):
         f = D.Formulario(p, letras=False)
         self.chat = f.lista("&Histórico do chat:")
         f.s.GetItem(self.chat).SetProportion(1)
-        self.campo = f.rotulado("&Mensagem:", lambda: wx.TextCtrl(p, style=wx.TE_PROCESS_ENTER))
+        self.campo = f.rotulado("&Mensagem:", lambda: D.CampoMensagem(p, self.enviar_canal))
         self.botao_enviar = f.botao("&Enviar", self.enviar_canal)
         p.SetSizer(f.s)
-        self.campo.Bind(wx.EVT_TEXT_ENTER, lambda e: self.enviar_canal())
         self.chat.Bind(wx.EVT_KEY_DOWN, self.ao_teclar_chat)
         self.guias.AddPage(p, "Chat")
 
@@ -354,12 +351,13 @@ class Principal(wx.Frame):
         f.s.GetItem(self.forum_lista).SetProportion(1)
         f.botao("Voltar", self.forum_voltar)
         f.botao("Atualizar", self.forum_abrir)
-        self.forum_botao = f.botao("Abrir o fórum", self.forum_participar)
+        self.forum_botao = f.botao("Criar tópico nesta categoria", self.forum_participar)
+        self.forum_conta = f.botao("Entrar com o Clube AGB", self.forum_entrar_ou_sair)
         p.SetSizer(f.s)
         self.guias.AddPage(p, "Fórum")
-        # cada nível guarda (tipo, título, endereço, número) e a posição de onde a pessoa saiu
-        self.forum_pilha, self.forum_itens, self.forum_pedido = [("categorias", "Categorias", "", 0)], None, 0
-        self.forum_posicoes, self.forum_janela = [0], None
+        # cada nível guarda (tipo, título, número) e a posição de onde a pessoa saiu
+        self.forum_pilha, self.forum_itens, self.forum_pedido = [("categorias", "Categorias", 0)], None, 0
+        self.forum_posicoes, self.forum_fechado, self.forum_rascunhos = [0], False, {}
         self.forum_lista.Bind(wx.EVT_KEY_DOWN, self.ao_teclar_forum)
         self.forum_lista.Bind(wx.EVT_LISTBOX_DCLICK, lambda e: self.forum_entrar())
         self.guias.Bind(wx.EVT_NOTEBOOK_PAGE_CHANGED, self.ao_trocar_guia)
@@ -391,10 +389,9 @@ class Principal(wx.Frame):
             linha = "%s, %s" % (texto, datetime.now().strftime("%H:%M"))
         else:
             linha = texto
-        linha = linha.replace("\r\n", " ").replace("\n", " ")
         lendo = self.FindFocus() is self.chat
         atual = self.chat.GetSelection()
-        self.chat.Append(linha)
+        D.acrescentar(self.chat, linha)
         if self.chat.Count > 3000:
             self.chat.Delete(0)
             if lendo and atual > 0:
@@ -1202,7 +1199,7 @@ class Principal(wx.Frame):
         self._historico("privada", "", eu if minha else nome, texto, nome if minha else "", (*pessoa, minha))
 
     def _linha_privada(self, quando, texto, minha, nome):
-        linha = "%s: %s" % ("Você" if minha else nome, " ".join(texto.splitlines()))
+        linha = "%s: %s" % ("Você" if minha else nome, texto)
         if quando.date() != datetime.now().date():
             return linha + quando.strftime(", %d/%m/%Y %H:%M")
         return linha + quando.strftime(", %H:%M") if self.cfg["mostrar_hora"] else linha
@@ -1266,7 +1263,7 @@ class Principal(wx.Frame):
         return j
 
     def ao_teclar_chat(self, e):
-        linha = self.chat.GetStringSelection()
+        linha = D.inteiro(self.chat)
         if e.GetKeyCode() == ord("C") and e.ControlDown():
             if D.copiar(linha):
                 self.fala.dizer("Copiado")
@@ -1389,10 +1386,7 @@ class Principal(wx.Frame):
             self._aplicar_voz()
         if not self.midia:
             return
-        baixada = self.midia["tipo"] == "youtube" and self.midia["endereco"]
         self.midia = None
-        if baixada:
-            self._apagar_musica(baixada)
         self.status_modo &= ~(TX_MIDIA | MIDIA_PAUSADA)
         self.enviar_status()
         self._mostrar_midia()
@@ -1419,8 +1413,6 @@ class Principal(wx.Frame):
                 self.n.transmitir(self.midia["endereco"], self.midia_volume.Value)
                 return
             repetir, atual = self.cfg["midia_repetir"], dict(self.midia)
-            if repetir:
-                self.midia["tipo"] = "arquivo"       # para a música não ser apagada entre uma vez e outra
             self.parar_midia(avisar=not repetir)
             if repetir:
                 self.iniciar_midia(atual["tipo"], atual["endereco"], atual["titulo"])
@@ -1428,7 +1420,7 @@ class Principal(wx.Frame):
 
     # ---- lista da transmissão
     def _mostrar_transmissao(self):
-        """A lista só existe na tela enquanto há uma transmissão, ou uma música sendo baixada."""
+        """A lista só existe na tela enquanto há uma transmissão, ou uma música sendo aberta."""
         linhas = []
         if self.midia:
             linhas = ["titulo", "volume", "volume_eu", "microfone"]
@@ -1439,9 +1431,7 @@ class Principal(wx.Frame):
                 linhas.insert(1, "tempo")
                 linhas.append("pausar")
             linhas.append("parar")
-        if self.baixa:
-            linhas = ["baixando", "cancelar"] + linhas
-        elif self.tocador and not self.midia:
+        if self.tocador and not self.midia:
             linhas = ["abrindo", "cancelar"]
         if linhas and linhas != self.transmissao.linhas:
             self.transmissao.montar(linhas)
@@ -1463,10 +1453,8 @@ class Principal(wx.Frame):
 
     def transmissao_texto(self, linha):
         m = self.midia
-        if linha == "baixando":
-            return "Baixando: %s, %d por cento" % (self.baixa["titulo"], self.baixa["por"])
         if linha == "abrindo":
-            return "Abrindo no tocador do YouTube: %s" % self.tocador.titulo
+            return "Abrindo: %s" % self.tocador.titulo
         if linha == "cancelar":
             return "Cancelar. Enter"
         if linha == "titulo":
@@ -1527,7 +1515,7 @@ class Principal(wx.Frame):
         if linha == "cancelar":
             self.cmd_parar_transmissao()
             return
-        if not linha or not self.midia and linha not in ("baixando", "abrindo"):
+        if not linha or not self.midia and linha != "abrindo":
             return
         if linha == "parar":
             self.parar_midia()
@@ -1563,8 +1551,11 @@ class Principal(wx.Frame):
         def rodar():
             try:
                 resultado, erro = funcao(), ""
-            except captura.ErroCaptura as e:
+            except (captura.ErroCaptura, forum.ErroForum) as e:
                 resultado, erro = None, str(e)
+            except Exception as e:           # sem isto a pessoa ficaria esperando para sempre
+                logging.exception("Falha em segundo plano")
+                resultado, erro = None, "Erro inesperado: %s" % e
             wx.CallAfter(ao_terminar, resultado, erro)
         threading.Thread(target=rodar, daemon=True).start()
 
@@ -1614,102 +1605,41 @@ class Principal(wx.Frame):
     def transmitir_programa(self, pid, nome, microfone=None):
         self._transmitir_fonte(lambda: captura.FontePrograma(pid), nome, microfone, pid)
 
-    def cmd_youtube(self, busca="", fonte=""):
+    def cmd_youtube(self):
         if not self.pode_transmitir():
             return
-        with D.DialogoYoutube(self, self.cfg, self.fala.dizer, busca or self.ultima_busca, fonte, bool(busca)) as d:
+        if not tocador.disponivel():
+            D.avisar(self, "Falta o WebView2 da Microsoft neste Windows, e o tocador do YouTube precisa dele. "
+                     "Procure por WebView2 Runtime no site da Microsoft e instale.", "YouTube")
+            return
+        with D.DialogoYoutube(self, self.fala.dizer, self.ultima_busca) as d:
             escolheu = d.ShowModal() == wx.ID_OK
             d.cancelar()
             self.ultima_busca, item = d.busca.Value, d.item
-            if not fonte:                    # a fonte de um desvio não vira a preferida
-                self.cfg["musica_fonte"] = d.qual_fonte()
         if escolheu and item:
-            self.baixar_youtube(item)
+            self._tocar_no_tocador(item)
 
-    def baixar_youtube(self, item):
-        self._cancelar_download()
-        titulo = item["titulo"]
-        baixa = self.baixa = {"titulo": titulo, "por": 0, "falado": time.monotonic()}
-
-        def andou(por):
-            if self.baixa is not baixa:
-                return
-            baixa["por"] = por
-            if por < 100 and time.monotonic() - baixa["falado"] >= 8:
-                baixa["falado"] = time.monotonic()
-                self.fala.dizer("%d por cento baixado" % por)
-
-        def chegou(caminho, erro):
-            if self.baixa is not baixa:
-                return
-            self.baixando = self.baixa = None
-            if not erro and self.iniciar_midia("youtube", caminho, titulo):
-                if not any(j.midia or j.baixa for j in self.grupo.janelas if j is not self):
-                    youtube.limpar_cache(menos=caminho)
-            elif erro in (youtube.ROBO, youtube.RECUSOU):
-                self._mostrar_transmissao()
-                self._download_recusado(item, erro)
-            elif erro:
-                self._mostrar_transmissao()
-                self.registrar("Não consegui baixar %s: %s" % (titulo, erro))
-                D.avisar(self, "Não consegui baixar %s.\n\n%s." % (titulo, erro.rstrip(".")), "YouTube")
-            else:
-                self._mostrar_transmissao()
-        self.opcao("Baixando %s" % titulo)
-        try:
-            self.baixando = youtube.baixar(item["endereco"], lambda r, e: wx.CallAfter(chegou, r, e),
-                                           lambda por: wx.CallAfter(andou, por), self.cfg)
-        except OSError as erro:
-            self.baixa = None
-            logging.exception("Não consegui abrir o yt-dlp")
-            self.problema("Não consegui abrir o buscador: %s" % erro)
-        self._mostrar_transmissao()
-
-    def _download_recusado(self, item, erro):
-        """A recusa do YouTube costuma ser passageira. A próxima música tenta o download de novo."""
-        self.trazer()
-        self.registrar("%s. %s" % (erro, item["titulo"]))
-        opcoes = [("soundcloud", "Procurar esta música no SoundCloud"),
-                  ("repetir", "Tentar de novo no YouTube"),
-                  ("tocador", "Usar o tocador do YouTube, dentro do programa. Pode ter anúncio"),
-                  ("navegador", "Abrir no meu navegador e transmitir o som dele. Pode ter anúncio")]
-        if not tocador.disponivel():
-            del opcoes[2]
-        with D.DialogoEscolha(self, "O YouTube não liberou esta música agora", "&O que fazer:", opcoes) as d:
-            escolha = d.escolher()
-        if escolha == "soundcloud":
-            # o nome do vídeo costuma trazer enfeites que atrapalham a busca
-            limpo = re.sub(r"[\(\[][^\)\]]*[\)\]]|\b(official|oficial|video|vídeo|clipe|lyrics?|letra|4k|hd)\b|[|#]",
-                           " ", item["titulo"], flags=re.I)
-            self.cmd_youtube(" ".join(limpo.split()) or item["titulo"], "soundcloud")
-        elif escolha == "repetir":
-            self.baixar_youtube(item)
-        elif escolha == "tocador" and not self._tocar_no_tocador(item):
-            self.problema("Não consegui abrir o tocador do YouTube")
-        elif escolha == "navegador":
-            video = tocador.VIDEO.search(item["endereco"])
-            if video and self.pode_transmitir():
-                self.parar_midia(avisar=False)
-                self._tocar_no_navegador(item["titulo"], video.group(1))
-
-    # ---- tocador oficial, para quando o download não é liberado
+    # ---- tocador do YouTube
     def _tocar_no_tocador(self, item):
         video = tocador.VIDEO.search(item["endereco"])
-        if not video or not self.pode_transmitir():
-            return False
+        if not video:
+            self.problema("Este resultado não é um vídeo. Escolha outro")
+            return
+        if not self.pode_transmitir():
+            return
         self.parar_midia(avisar=False)
         if any(j.tocador for j in self.grupo.janelas):      # os dois sons sairiam misturados
             self.problema("O tocador do YouTube já está em uso em outra janela do cliente. Pare lá primeiro")
-            return True
+            return
         try:
             self.tocador = tocador.Tocador(video.group(1), self, lambda: wx.CallAfter(self._tocador_fechado))
         except Exception:
             logging.exception("Não consegui abrir o tocador do YouTube")
-            return False
+            self.problema("Não consegui abrir o tocador do YouTube")
+            return
         self.tocador.titulo, self.tocador.espera, self.tocador.avisou = item["titulo"], 0, False
         self._mostrar_transmissao()
-        self.opcao("Abrindo %s no tocador do YouTube" % item["titulo"])
-        return True
+        self.opcao("Abrindo %s" % item["titulo"])
 
     def _tocador_fechado(self):
         if self.midia and self.midia["tipo"] == "tocador":
@@ -1794,45 +1724,23 @@ class Principal(wx.Frame):
         self._em_fundo(lambda: captura.FontePrograma(pid), pronta)
 
     def _youtube_pediu(self, t):
-        """O YouTube quer uma confirmação. Quem responde é a pessoa, do jeito que preferir."""
+        """O YouTube quer uma resposta da pessoa. Quando ela responder, a música começa sozinha."""
         if self.tocador is not t:
             return
         self.trazer()
         recado = " ".join(t.recado.split("\n")[0].split()).rstrip(".")
-        with wx.MessageDialog(self, "O YouTube não tocou esta música%s.\n\nPosso abrir no teu navegador e "
-                              "transmitir o som dele. Ou você pode entrar com a tua conta do YouTube na janela "
-                              "do tocador, uma vez só." % (" e respondeu: " + recado if recado else ""),
-                              "YouTube", wx.YES_NO | wx.CANCEL | wx.ICON_INFORMATION) as d:
-            d.SetYesNoCancelLabels("&Abrir no navegador", "&Entrar com a conta", "&Cancelar")
+        with wx.MessageDialog(self, "O YouTube não começou esta música%s.\n\nPosso te levar à janela do tocador, "
+                              "aqui no programa, para você ver o que ele pede. Depois que você responder, a música "
+                              "começa sozinha." % (" e respondeu: " + recado if recado else ""),
+                              "YouTube", wx.OK | wx.CANCEL | wx.ICON_INFORMATION) as d:
+            d.SetOKCancelLabels("&Ir para o tocador", "&Cancelar")
             resposta = d.ShowModal()
         if self.tocador is not t:
             return
-        if resposta == wx.ID_NO:
+        if resposta == wx.ID_OK:
             t.ir_para()
-            return
-        titulo, video = t.titulo, t.video
-        self._tocador_fechado()
-        if resposta == wx.ID_YES:
-            self._tocar_no_navegador(titulo, video)
-
-    def _tocar_no_navegador(self, titulo, video):
-        antes = {pid for pid, nome in captura.programas_abertos() if "YouTube" in nome}
-        self.opcao("Abrindo %s no navegador" % titulo +
-                   (". Se a música anterior ainda estiver tocando, feche a aba dela" if antes else ""))
-        webbrowser.open("https://www.youtube.com/watch?v=" + video)
-        self._esperar_navegador(titulo, 0)
-
-    def _esperar_navegador(self, titulo, vez):
-        """Acha a janela do navegador com o YouTube aberto e transmite só o som dele."""
-        achado = next((pid for pid, nome in captura.programas_abertos()
-                       if "YouTube" in nome and nome.lower().endswith(tocador.NAVEGADORES)), 0)
-        if achado:
-            self.transmitir_programa(achado, titulo + ", no navegador")
-        elif vez < 25:
-            wx.CallLater(1000, self._esperar_navegador, titulo, vez + 1)
         else:
-            self.problema("Não encontrei a janela do navegador. Abra a música e use, no Alt Y, "
-                          "Áudio do computador, Um programa aberto")
+            self._tocador_fechado()
 
     def cmd_ir_tocador(self):
         if self.tocador:
@@ -1846,32 +1754,8 @@ class Principal(wx.Frame):
         else:
             self.n.atualizar_transmissao(self.midia_volume.Value, self.midia["pausado"], posicao)
 
-    def _apagar_musica(self, caminho, tentativa=0):
-        """O SDK leva um instante para soltar o arquivo, então tenta algumas vezes."""
-        try:
-            os.remove(caminho)
-        except FileNotFoundError:
-            pass
-        except OSError:
-            if tentativa < 20:
-                wx.CallLater(500, self._apagar_musica, caminho, tentativa + 1)
-
-    def _cancelar_download(self):
-        if self.baixando:
-            self.baixando.cancelar()
-        self.baixando = self.baixa = None
-
-    def cmd_atualizar_yt(self):
-        self.fala.dizer("Atualizando o buscador do YouTube")
-        youtube.atualizar(lambda r, e: wx.CallAfter(
-            self.problema, "Não consegui atualizar o buscador" if e else "Buscador do YouTube atualizado"))
-
     def cmd_parar_transmissao(self):
-        if self.baixa:
-            self._cancelar_download()
-            self._mostrar_transmissao()
-            self.opcao("Download cancelado")
-        elif self.midia:
+        if self.midia:
             self.parar_midia()
         elif self.tocador:
             self._tocador_fechado()
@@ -1880,7 +1764,7 @@ class Principal(wx.Frame):
             self.problema("Nada está sendo transmitido")
 
     def cmd_ir_transmissao(self):
-        if self.midia or self.baixa or self.tocador:
+        if self.midia or self.tocador:
             self.transmissao.SetFocus()
         else:
             self.problema("Nada está sendo transmitido")
@@ -1937,26 +1821,16 @@ class Principal(wx.Frame):
 
     def forum_abrir(self):
         """Lê a página do nível atual sem travar a janela."""
-        tipo, titulo, endereco, _ = self.forum_pilha[-1]
+        tipo, titulo, numero = self.forum_pilha[-1]
         self.forum_pedido += 1
         pedido = self.forum_pedido
         self.forum_itens = self.forum_itens or []
         self.fala.dizer("Abrindo " + titulo)
 
-        def rodar():
-            itens, erro = [], ""
-            try:
-                itens = forum.categorias() if tipo == "categorias" else getattr(forum, tipo)(endereco)
-            except forum.ErroForum as e:
-                erro = str(e)
-            except Exception as e:
-                logging.exception("Falha ao ler o fórum")
-                erro = "Erro inesperado: %s" % e
-            wx.CallAfter(chegou, itens, erro)
-
-        def chegou(itens, erro):
-            if pedido != self.forum_pedido or not self:
+        def chegou(resultado, erro):
+            if not self or pedido != self.forum_pedido:
                 return                       # a pessoa já foi para outro lugar
+            itens, self.forum_fechado = resultado or ([], False)
             if erro:
                 self.forum_itens = None if len(self.forum_pilha) == 1 else []
                 self.fala.dizer(erro)
@@ -1965,15 +1839,17 @@ class Principal(wx.Frame):
             vazio = erro or {"topicos": "Ainda não há tópicos nesta categoria",
                              "mensagens": "Este tópico não tem mensagens públicas"}.get(tipo, "Nada por aqui")
             self.forum_onde.ChangeValue(titulo)
-            self.forum_botao.SetLabel({"topicos": "Criar tópico",
-                                       "mensagens": "Responder neste tópico"}.get(tipo, "Abrir o fórum"))
+            self.forum_botao.SetLabel("Criar tópico nesta categoria" if tipo != "mensagens" else
+                                      "Tópico fechado para respostas" if self.forum_fechado else
+                                      "Responder neste tópico")
             self.forum_lista.Set([i["texto"] for i in itens] or [vazio])
             self.forum_lista.SetSelection(min(self.forum_posicoes[-1], self.forum_lista.Count - 1))
+            self._mostrar_conta()
             if not erro:
                 nome = {"categorias": "categorias", "topicos": "tópicos", "mensagens": "mensagens"}[tipo]
                 self.fala.dizer("%s, %d %s" % (titulo, len(itens), nome[:-1] if len(itens) == 1 else nome)
                                 if itens else vazio)
-        threading.Thread(target=rodar, daemon=True).start()
+        self._em_fundo(lambda: getattr(forum, tipo)(numero), chegou)
 
     def forum_entrar(self):
         item = self._item_forum()
@@ -1981,11 +1857,10 @@ class Principal(wx.Frame):
             return
         tipo = self.forum_pilha[-1][0]
         if tipo == "mensagens":
-            self._informar("%s, de %s" % (item["titulo"], item["autor"]), item["corpo"])
+            self._informar(item["titulo"], item["corpo"])
             return
         self.forum_posicoes[-1] = self.forum_lista.GetSelection()
-        self.forum_pilha.append(("topicos" if tipo == "categorias" else "mensagens",
-                                 item["titulo"], item["endereco"], item["id"]))
+        self.forum_pilha.append(("topicos" if tipo == "categorias" else "mensagens", item["titulo"], item["id"]))
         self.forum_posicoes.append(0)
         self.forum_abrir()
 
@@ -1998,22 +1873,99 @@ class Principal(wx.Frame):
         self.forum_lista.SetFocus()
         self.forum_abrir()
 
-    def forum_participar(self):
-        """Abre a página do fórum no próprio programa. O login é feito lá, pela pessoa."""
-        tipo, _, _, numero = self.forum_pilha[-1]
-        endereco = forum.para_participar(tipo, numero)
-        if not tocador.disponivel():
-            webbrowser.open(endereco)
-            return
-        if self.forum_janela:
-            self.forum_janela.web.LoadURL(endereco)
-            self.forum_janela.Raise()
+    def _mostrar_conta(self):
+        for j in self.grupo.janelas:
+            j.forum_conta.SetLabel("Sair da conta de " + forum.conta.nome if forum.conta.aberta()
+                                   else "Entrar com o Clube AGB")
+
+    def forum_entrar_ou_sair(self):
+        if not forum.conta.aberta():
+            self._forum_login(lambda: None)
             return
 
-        def fechou():
-            self.forum_janela = None
-            wx.CallAfter(self.forum_abrir)
-        self.forum_janela = forum.JanelaForum(self, endereco, fechou)
+        def saiu(confirmado, _erro):
+            self._mostrar_conta()
+            self.fala.dizer("Você saiu do Clube AGB" if confirmado else
+                            "Você saiu neste programa. O servidor não confirmou, e o acesso vence sozinho")
+        self._em_fundo(forum.conta.sair, saiu)
+
+    def _forum_login(self, depois):
+        def chegou(permissoes, erro):
+            if not self:
+                return
+            if erro:
+                self.problema(erro)
+                return
+            with D.DialogoEntrarClube(self, self.fala.dizer, self._em_fundo, forum.conta, permissoes,
+                                      self.cfg["clube_email"]) as d:
+                entrou = d.ShowModal() == wx.ID_OK
+                if entrou:
+                    self.cfg["clube_email"] = d.email.Value.strip()
+            self._mostrar_conta()
+            if entrou:
+                self.fala.dizer("Você entrou como " + forum.conta.nome)
+                depois()
+        self.fala.dizer("Falando com o Clube AGB")
+        self._em_fundo(forum.conta.permissoes, chegou)
+
+    def _forum_regras(self, depois):
+        def chegou(regras, erro):
+            if not self:
+                return
+            if erro:
+                self.problema(erro)
+                return
+            with D.DialogoRegras(self, self.fala.dizer, self._em_fundo, forum.conta, *regras) as d:
+                aceitou = d.ShowModal() == wx.ID_OK
+            if aceitou and forum.conta.aceitou:
+                depois()
+        self.fala.dizer("Abrindo as regras do fórum")
+        self._em_fundo(forum.regras, chegou)
+
+    def forum_participar(self):
+        """Responde ou cria um tópico. No caminho, pede a entrada na conta e o aceite das regras, se faltarem."""
+        tipo, titulo, numero = self.forum_pilha[-1]
+        if tipo == "mensagens" and self.forum_fechado:
+            self.problema("Este tópico está fechado e não aceita respostas")
+            return
+        if tipo == "categorias":
+            item = self._item_forum()
+            if not item:
+                self.problema("Escolha uma categoria na lista")
+                return
+            titulo, numero = item["titulo"], item["id"]
+        responder = tipo == "mensagens"
+        self._forum_liberado(lambda: self._forum_escrever(responder, titulo, numero))
+
+    def _forum_liberado(self, depois):
+        if not forum.conta.aberta():
+            self._forum_login(lambda: self._forum_liberado(depois))
+        elif forum.conta.suspensa:
+            self.problema("A participação da tua conta no fórum está suspensa")
+        elif not forum.conta.aceitou:
+            self._forum_regras(lambda: self._forum_liberado(depois))
+        else:
+            depois()
+
+    def _forum_escrever(self, responder, titulo, numero):
+        conta = forum.conta
+        with D.DialogoEscreverForum(
+                self, ("Responder em " if responder else "Criar tópico em ") + titulo, self.fala.dizer, self._em_fundo,
+                (lambda _t, texto: conta.responder(numero, texto)) if responder else
+                (lambda t, texto: conta.criar(numero, t, texto)),
+                (forum.LIMITE_TITULO, forum.LIMITE_TEXTO), not responder,
+                self.forum_rascunhos.pop((responder, numero), ("", ""))) as d:
+            enviou = d.ShowModal() == wx.ID_OK
+            if not enviou and any(d.rascunho()):     # volta quando a pessoa abrir de novo
+                self.forum_rascunhos[responder, numero] = d.rascunho()
+            recado = d.resultado
+        self._mostrar_conta()
+        if enviou:
+            self.registrar(recado)
+            self.fala.dizer(recado)
+            if self.forum_pilha[-1][0] != "categorias":
+                self.forum_posicoes[-1] = 9999 if responder else 0
+                self.forum_abrir()
 
     def mudar_volume_eu(self):
         self.cfg["midia_volume_eu"] = self.midia_volume_eu.Value
@@ -2827,7 +2779,7 @@ class Principal(wx.Frame):
     def _oferecer_reinicio(self, pedida=False):
         """Pergunta uma vez só, e nunca no meio de uma fala, transmissão ou janela aberta."""
         if not pedida and (self.grupo.pronta == self.cfg.get("_oferecida") or self.midia or self.gravando or
-                           self.tocador or self.baixa or self.ptt_ligado or not self.IsEnabled() or
+                           self.tocador or self.ptt_ligado or not self.IsEnabled() or
                            not self.IsActive()):
             return
         self.cfg["_oferecida"] = self.grupo.pronta
@@ -2853,7 +2805,6 @@ class Principal(wx.Frame):
         """Fecha esta janela. A última também encerra o que é do programa todo."""
         self.rapido.Stop()
         self.lento.Stop()
-        self._cancelar_download()
         self.desconectar(silencio=True)
         try:
             self.cfg.salvar()
@@ -2868,6 +2819,10 @@ class Principal(wx.Frame):
             j._titulo()
         if not self.grupo.janelas:
             youtube.limpar_cache()
+            if forum.conta.aberta():         # encerra o acesso no Clube AGB, sem segurar a saída por muito tempo
+                sair = threading.Thread(target=forum.conta.sair, daemon=True)
+                sair.start()
+                sair.join(4)
             if self.grupo.reiniciar:
                 os.startfile(os.path.join(pastas.BASE, "Javes_Omega.exe"))
         self.Destroy()

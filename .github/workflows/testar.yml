@@ -40,7 +40,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
       - run: pip install -q "yt-dlp[default]" deno
       - run: python -X utf8 -u ferramentas/teste_musica.py
   testar:
