@@ -10,6 +10,16 @@ Control Shift F9 abre os usuários banidos, do servidor e de cada canal, para de
 Ao banir alguém, dá para escolher se é pelo IP ou pela conta.
 As propriedades do servidor, no F9, ganharam os limites de banda e o que vai para o registro.
 
+VOLUME DA TRANSMISSÃO
+Com o volume para mim em zero, a música some de verdade.
+Aumentar o volume na sala não aumenta mais o que você ouve.
+
+BUSCA NO YOUTUBE
+Agora dá para buscar por músicas, playlists ou canais. Enter em uma playlist ou canal mostra os vídeos de dentro, e Backspace volta.
+
+PASTA DO PROGRAMA
+A pasta ficou só com o Javes_Omega.exe, a pasta programa e a pasta lib. As versões antigas são apagadas sozinhas depois de cada atualização. Na primeira vez, a arrumação acontece quando você fechar e abrir o programa de novo.
+
 RELER MENSAGENS
 Alt 1 fala a última mensagem recebida, Alt 2 a penúltima, e assim até Alt 0. Duas vezes seguidas copia.
 

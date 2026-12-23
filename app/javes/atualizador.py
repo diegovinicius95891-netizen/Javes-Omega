@@ -1,10 +1,12 @@
 """Procura versões novas no GitHub, baixa e prepara a troca.
 
-Cada versão fica na própria pasta, então a troca é só mudar o atual.txt. Se a versão
-nova não conseguir abrir, o Javes_Omega.exe volta sozinho para a anterior.
+A versão nova é baixada em atualizacao/, e quem põe no lugar é o Javes_Omega.exe, na próxima
+abertura, com o programa fechado. A anterior fica guardada ali só até a nova abrir direito: se
+não abrir, o Javes_Omega.exe desfaz a troca; se abrir, a pasta inteira é apagada.
 """
 import hashlib
 import json
+import logging
 import os
 import re
 import shutil
@@ -75,7 +77,7 @@ def procurar():
 def _recusada():
     """A versão que já foi baixada e não conseguiu abrir neste computador."""
     try:
-        with open(os.path.join(pastas.BASE or "", "recusada.txt"), encoding="ascii") as f:
+        with open(os.path.join(pastas.DADOS, "recusada.txt"), encoding="ascii") as f:
             return f.read().split()[0]
     except (OSError, IndexError, ValueError):
         return ""
@@ -111,29 +113,40 @@ def _extrair(arquivo, destino, prova):
     os.replace(provisoria, destino)
 
 
-def ler_atual():
-    with open(os.path.join(pastas.BASE, "atual.txt"), encoding="ascii") as f:
-        linhas = f.read().split()
-    return linhas[0], int(linhas[1])
-
-
-def _gravar(nome, texto):
-    caminho = os.path.join(pastas.BASE, nome)
+def _gravar(caminho, texto):
     with open(caminho + ".tmp", "w", encoding="ascii", newline="\n") as f:
         f.write(texto)
     os.replace(caminho + ".tmp", caminho)
 
 
+def _numeros(caminho):
+    try:
+        with open(caminho, encoding="ascii") as f:
+            return f.read().split()
+    except (OSError, ValueError):
+        return []
+
+
+def _numero_da_lib():
+    if pastas.ORGANIZACAO_ANTIGA:
+        lido = _numeros(os.path.join(pastas.BASE, "atual.txt"))
+    else:
+        lido = _numeros(os.path.join(pastas.BASE, "lib", "numero.txt"))
+    try:
+        return int(lido[1])
+    except (IndexError, ValueError):
+        return 0
+
+
 def instalar(novo, ao_andar=lambda por: None):
     """Baixa e deixa pronta para a próxima abertura. Chamar fora da linha da janela."""
-    base = pastas.BASE
-    if not base:
+    if not pastas.BASE:
         raise ErroAtualizacao("Esta cópia roda direto do código, então não se atualiza sozinha")
-    versao, apoio = ler_atual()
-    pasta_apoio = os.path.join(base, "apoio", str(novo["apoio"]["numero"]))
-    pedidos = [(novo["programa"], os.path.join(base, "versoes", novo["versao"]), "Javes_Omega.pyw")]
-    if not os.path.isfile(os.path.join(pasta_apoio, "pythonw.exe")):
-        pedidos.insert(0, (novo["apoio"], pasta_apoio, "pythonw.exe"))
+    pasta = os.path.join(pastas.BASE, "atualizacao")
+    pedidos = [(novo["programa"], os.path.join(pasta, "programa"), "Javes_Omega.pyw")]
+    numero = novo["apoio"]["numero"]
+    if numero != _numero_da_lib():
+        pedidos.insert(0, (novo["apoio"], os.path.join(pasta, "lib"), "pythonw.exe"))
     total, feito, falado = sum(p["tamanho"] for p, _, _ in pedidos), 0, -1
 
     def andar(n):
@@ -143,14 +156,18 @@ def instalar(novo, ao_andar=lambda por: None):
         if por != falado:
             falado = por
             ao_andar(por)
-    pacote_baixado = os.path.join(base, "baixando.zip")
+    pacote_baixado = os.path.join(pasta, "baixando.zip")
     try:
+        if os.path.isdir(pasta):
+            shutil.rmtree(pasta)
+        os.makedirs(pasta)
         for pacote, destino, prova in pedidos:
-            os.makedirs(os.path.dirname(destino), exist_ok=True)
             _baixar(pacote, pacote_baixado, andar)
             _extrair(pacote_baixado, destino, prova)
-        _gravar("experiencia.txt", "%s %d 0\n" % (versao, apoio))
-        _gravar("atual.txt", "%s %d\n" % (novo["versao"], novo["apoio"]["numero"]))
+            os.remove(pacote_baixado)
+        if len(pedidos) > 1:
+            _gravar(os.path.join(pasta, "lib", "numero.txt"), "0 %d\n" % numero)
+        _gravar(os.path.join(pasta, "pronta.txt"), "%s 0\n" % novo["versao"])      # por último: vale como "está inteira"
     except urllib.error.URLError as e:
         raise ErroAtualizacao("O download da atualização falhou") from e
     except (OSError, zipfile.BadZipFile) as e:
@@ -162,27 +179,45 @@ def instalar(novo, ao_andar=lambda por: None):
             pass
 
 
+def pronta():
+    """A versão que já foi baixada e espera a próxima abertura."""
+    lido = _numeros(os.path.join(pastas.BASE or "", "atualizacao", "pronta.txt")) if pastas.BASE else []
+    return lido[0] if lido else ""
+
+
 def abriu_bem():
-    """A versão nova abriu: acaba a experiência e saem as versões que não servem mais."""
+    """O programa abriu: a troca está confirmada, e sai tudo o que não serve mais."""
     if not pastas.BASE:
         return
-    experiencia = os.path.join(pastas.BASE, "experiencia.txt")
+    base, pasta = pastas.BASE, os.path.join(pastas.BASE, "atualizacao")
     try:
-        versao, apoio = ler_atual()
-        if versao != VERSAO:              # outra já está esperando a próxima abertura
-            return
-        guardar = {("versoes", versao), ("apoio", str(apoio))}
+        _trocar_iniciador()
+        recusada = _numeros(os.path.join(pasta, "recusada.txt"))
+        if recusada:
+            _gravar(os.path.join(pastas.DADOS, "recusada.txt"), recusada[0] + "\n")
+        experiencia = os.path.join(pasta, "experiencia.txt")
         if os.path.isfile(experiencia):
-            with open(experiencia, encoding="ascii") as f:
-                antes = f.read().split()
-            guardar |= {("versoes", antes[0]), ("apoio", antes[1])}
-            os.remove(experiencia)
-            for tipo in ("versoes", "apoio"):
-                for nome in os.listdir(os.path.join(pastas.BASE, tipo)):
-                    if (tipo, nome) not in guardar:
-                        shutil.rmtree(os.path.join(pastas.BASE, tipo, nome), ignore_errors=True)
-    except (OSError, ValueError, IndexError):
-        pass                              # limpeza fica para a próxima
+            os.remove(experiencia)           # primeiro, para a próxima abertura não desfazer a troca
+        if pastas.ORGANIZACAO_ANTIGA:
+            if os.path.isfile(os.path.join(base, "experiencia.txt")):
+                os.remove(os.path.join(base, "experiencia.txt"))
+        else:
+            for sobra in ("versoes", "apoio"):
+                shutil.rmtree(os.path.join(base, sobra), ignore_errors=True)
+            for sobra in ("atual.txt", "recusada.txt", "baixando.zip", "gravando.tmp"):
+                if os.path.isfile(os.path.join(base, sobra)):
+                    os.remove(os.path.join(base, sobra))
+        if not pronta():                     # senão é uma atualização que ainda vai entrar
+            shutil.rmtree(pasta, ignore_errors=True)
+    except OSError:
+        logging.exception("A limpeza da atualização fica para a próxima abertura")
+
+
+def _trocar_iniciador():
+    """O pacote traz o Javes_Omega.exe novo dentro do programa. Ele já saiu depois de nos abrir."""
+    novo, destino = os.path.join(pastas.APP, "Javes_Omega.exe"), os.path.join(pastas.BASE, "Javes_Omega.exe")
+    if os.path.isfile(novo):
+        os.replace(novo, destino)
 
 
 def novidades():

@@ -93,10 +93,10 @@ def main():
         apoio = {"numero": json.load(f)["numero"]}
     shutil.rmtree(a.saida, ignore_errors=True)
     base = os.path.join(a.saida, "base")
-    programa = os.path.join(base, "versoes", versao)
+    programa = os.path.join(base, "programa")
     shutil.copytree(os.path.join(RAIZ, "app"), programa,
                     ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "sdk", "sons"))
-    pasta_apoio = os.path.join(base, "apoio", str(apoio["numero"]))
+    pasta_apoio = os.path.join(base, "lib")
     if a.anterior:
         with open(a.anterior, encoding="utf-8") as f:
             velho = json.load(f)["apoio"]
@@ -110,15 +110,19 @@ def main():
         nome = "apoio-%d.zip" % apoio["numero"]
         compactar(pasta_apoio, os.path.join(a.saida, nome))
         apoio.update(url=url + nome, **resumo(os.path.join(a.saida, nome)))
+    # o iniciador vai também no pacote do programa, para as cópias antigas receberem o novo
+    iniciador = os.path.join(base, "Javes_Omega.exe")
+    subprocess.run(["x86_64-w64-mingw32-gcc", "-O2", "-s", "-municode", "-mwindows", "-static", "-finput-charset=UTF-8",
+                    os.path.join(AQUI, "iniciador.c"), "-o", iniciador], check=True)
+    shutil.copyfile(iniciador, os.path.join(programa, "Javes_Omega.exe"))
     nome = "Javes_Omega-%s-programa.zip" % versao
     compactar(programa, os.path.join(a.saida, nome))
     with open(os.path.join(a.saida, "atualizacao.json"), "w", encoding="utf-8") as f:
         json.dump({"versao": versao, "programa": {"url": url + nome, **resumo(os.path.join(a.saida, nome))},
                    "apoio": apoio}, f, indent=1)
-    subprocess.run(["x86_64-w64-mingw32-gcc", "-O2", "-s", "-municode", "-mwindows", "-static", "-finput-charset=UTF-8",
-                    os.path.join(AQUI, "iniciador.c"), "-o", os.path.join(base, "Javes_Omega.exe")], check=True)
-    with open(os.path.join(base, "atual.txt"), "w", encoding="ascii", newline="\n") as f:
-        f.write("%s %d\n" % (versao, apoio["numero"]))
+    os.remove(os.path.join(programa, "Javes_Omega.exe"))
+    with open(os.path.join(pasta_apoio, "numero.txt"), "w", encoding="ascii", newline="\n") as f:
+        f.write("0 %d\n" % apoio["numero"])
     subprocess.run(["makensis", "-V2", "-INPUTCHARSET", "UTF8", "-DVERSAO=" + versao, "-DORIGEM=" + base,
                     "-DSAIDA=" + os.path.join(a.saida, "Javes_Omega-%s-instalador.exe" % versao),
                     os.path.join(AQUI, "instalador", "instalador.nsi")], check=True)

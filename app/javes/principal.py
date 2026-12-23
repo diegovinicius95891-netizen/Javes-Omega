@@ -1687,10 +1687,11 @@ class Principal(wx.Frame):
             D.avisar(self, "Falta o WebView2 da Microsoft neste Windows, e o tocador do YouTube precisa dele. "
                      "Procure por WebView2 Runtime no site da Microsoft e instale.", "YouTube")
             return
-        with D.DialogoYoutube(self, self.fala.dizer, self.ultima_busca) as d:
+        with D.DialogoYoutube(self, self.fala.dizer, self.ultima_busca, self.cfg["busca_tipo"]) as d:
             escolheu = d.ShowModal() == wx.ID_OK
             d.cancelar()
             self.ultima_busca, item = d.busca.Value, d.item
+            self.cfg["busca_tipo"] = d.qual_tipo()
         if escolheu and item:
             self._tocar_no_tocador(item)
 
@@ -2076,11 +2077,17 @@ class Principal(wx.Frame):
     def _volume_proprio(self):
         """Quanto eu ouço da minha transmissão, que volta para mim pelo servidor.
 
-        No áudio do computador eu já ouço o próprio programa, então a volta fica muda."""
+        A volta já vem com o volume da sala, então ele é descontado aqui: aumentar para os
+        outros não aumenta para mim. No áudio do computador eu já ouço o próprio programa, e
+        a volta fica muda."""
         if not self.midia or not self.n.conectado():
             return
         eu = self.n.getMyUserID()
-        quero = 0 if self.midia["tipo"] == "pc" else para_volume(self.midia_volume_eu.Value)
+        quero, sala = para_volume(self.midia_volume_eu.Value), para_volume(self.midia_volume.Value)
+        if self.midia["tipo"] == "pc":
+            quero = 0
+        elif sala:
+            quero = min(32000, quero * 1000 // sala)
         u = self.n.getUser(eu)
         if u.nVolumeMediaFile != quero:
             T._SetUserVolume(self.n._tt, eu, S.STREAMTYPE_MEDIAFILE_AUDIO, quero)
@@ -2092,6 +2099,7 @@ class Principal(wx.Frame):
         self.cfg["midia_volume"] = self.midia_volume.Value
         if self.midia:
             self.n.atualizar_transmissao(self.midia_volume.Value, self.midia["pausado"], IGNORAR)
+            self._volume_proprio()
 
     # ================================================================ comandos
     def _mudou_nivel(self, chave, controle):
@@ -2913,6 +2921,11 @@ class Principal(wx.Frame):
         """Procura e baixa em outra linha de execução. Sozinha, só fala quando há novidade."""
         if self.grupo.atualizando or self.grupo.pronta:
             return
+        self.grupo.pronta = atualizador.pronta()     # baixada antes, mas outra cópia aberta impediu a troca
+        if self.grupo.pronta:
+            if pedida:
+                self._oferecer_reinicio(True)
+            return
         self.grupo.atualizando = True
 
         def rodar():
@@ -2991,5 +3004,5 @@ class Principal(wx.Frame):
                 sair.start()
                 sair.join(4)
             if self.grupo.reiniciar:
-                os.startfile(os.path.join(pastas.BASE, "Javes_Omega.exe"))
+                os.startfile(os.path.join(pastas.BASE, "Javes_Omega.exe"), arguments="--depois-de %d" % os.getpid())
         self.Destroy()

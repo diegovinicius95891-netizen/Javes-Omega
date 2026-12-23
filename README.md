@@ -14,7 +14,7 @@ O SDK e os sons do TeamTalk são da BearWare.dk e não estão neste repositório
 - `app/javes/forum.py` fala com a API do Clube AGB para aplicativos nativos. O identificador do aplicativo é público e não tem segredo.
 - `app/javes/admin.py`: contas de usuário e banidos do servidor.
 - `app/javes/captura.py` captura o áudio do computador.
-- `app/javes/atualizador.py` e `ferramentas/iniciador.c` cuidam das atualizações.
+- `app/javes/atualizador.py` e `ferramentas/iniciador.c` cuidam das atualizações. No computador da pessoa, o código fica em `programa` e o Python com as bibliotecas em `lib`.
 
 ## Lançar uma versão
 

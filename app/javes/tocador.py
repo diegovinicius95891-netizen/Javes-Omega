@@ -28,7 +28,30 @@ ERROS = {2: "O endereço do vídeo não é válido", 5: "O tocador do YouTube n�
          100: "Este vídeo não existe mais ou é particular",
          101: "O dono deste vídeo só deixa tocar no site do YouTube",
          150: "O dono deste vídeo só deixa tocar no site do YouTube"}
-BAIXINHO = 3                             # volume da página, em por cento
+BAIXINHO = 3                             # volume da página, em por cento, se o ajuste abaixo não funcionar
+FATOR = 0.001                            # o que sai no computador da pessoa: 60 dB abaixo, inaudível
+# Entra em toda página do YouTube, também na do tocador incorporado, antes do código dela. A
+# página pensa que está no volume normal, e o elemento de vídeo toca mil vezes mais baixo. A
+# captura é em ponto flutuante, então aumentar de volta não perde qualidade.
+ABAFAR = r"""(function () {
+  if (!/(^|\.)(youtube|youtube-nocookie)\.com$/.test(location.hostname)) return;
+  var p = HTMLMediaElement.prototype, d = Object.getOwnPropertyDescriptor(p, "volume"), tocar = p.play;
+  if (!d || !d.set || !d.configurable) return;
+  var pedidos = new WeakMap();
+  Object.defineProperty(p, "volume", {configurable: true, enumerable: d.enumerable,
+    get: function () { return pedidos.has(this) ? pedidos.get(this) : 1; },
+    set: function (v) { v = +v; if (!(v >= 0 && v <= 1)) { d.set.call(this, v); return; }
+      pedidos.set(this, v); d.set.call(this, v * FATOR); }});
+  function abafar(m) { if (m instanceof HTMLMediaElement && !pedidos.has(m)) m.volume = 1; }
+  p.play = function () { abafar(this); return tocar.apply(this, arguments); };
+  ["loadstart", "loadedmetadata", "play"].forEach(function (n) {
+    document.addEventListener(n, function (e) { abafar(e.target); }, true); });
+  window.javesFator = FATOR;
+  if (window.top !== window) {
+    var avisar = function () { window.top.postMessage({javesFator: FATOR}, "*"); };
+    avisar(); setInterval(avisar, 500);
+  }
+})();""".replace("FATOR", str(FATOR))
 SEM_SAIDA = (2, 100)                     # erros que a página do vídeo também daria
 SITE = r"""(function () {
   if (window.top !== window || !/(^|\.)youtube\.com$/.test(location.hostname)) return;
@@ -48,8 +71,9 @@ SITE = r"""(function () {
     var vol = 0;
     if (p && p.setVolume && p.getVolume) {
       if (p.isMuted && p.isMuted()) p.unMute();
-      if (p.getVolume() !== BAIXINHO) p.setVolume(BAIXINHO);
-      vol = p.getVolume();
+      var alvo = window.javesFator ? 100 : BAIXINHO;
+      if (p.getVolume() !== alvo) p.setVolume(alvo);
+      vol = p.getVolume() * (window.javesFator || 1);
     }
     var r = Array.from(document.querySelectorAll(
       "yt-playability-error-supported-renderers, .ytp-error-content-wrap-reason")).find(function (n) {
@@ -60,22 +84,26 @@ SITE = r"""(function () {
       recado: r && estado !== 1 ? r.innerText.trim().slice(0, 200) : ""}));
   }, 300);
 })();""".replace("BAIXINHO", str(BAIXINHO))
-PAGINA = """<!doctype html><html lang="pt-BR"><meta charset="utf-8"><title>Tocador do YouTube</title>
+PAGINA = r"""<!doctype html><html lang="pt-BR"><meta charset="utf-8"><title>Tocador do YouTube</title>
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <style>html,body{margin:0;height:100%%;background:#000}#v{width:100%%;height:100%%}</style><div id="v"></div>
 <script>
-var tocador = null, erro = 0;
+var tocador = null, erro = 0, fator = 1;
+window.addEventListener("message", function (e) {
+  if (/^https:\/\/www\.youtube(-nocookie)?\.com$/.test(e.origin) && e.data && e.data.javesFator)
+    fator = e.data.javesFator;
+});
 function onYouTubeIframeAPIReady() {
   tocador = new YT.Player("v", {width: "100%%", height: "100%%", videoId: %(video)s,
     playerVars: {autoplay: 1, playsinline: 1, rel: 0, hl: "pt", origin: location.origin},
-    events: {onReady: function (e) { e.target.unMute(); e.target.setVolume(%(volume)d); e.target.playVideo(); },
+    events: {onReady: function (e) { e.target.unMute(); e.target.setVolume(fator < 1 ? 100 : %(volume)d); e.target.playVideo(); },
              onError: function (e) { erro = e.data; }}});
 }
 function contar() {
   var t = tocador && tocador.getPlayerState ? tocador : null;
   fetch(location.pathname, {method: "POST", body: JSON.stringify({
     estado: t ? t.getPlayerState() : -2, tempo: t ? t.getCurrentTime() || 0 : 0,
-    duracao: t ? t.getDuration() || 0 : 0, erro: erro, volume: t ? t.getVolume() : 0})
+    duracao: t ? t.getDuration() || 0 : 0, erro: erro, volume: t ? t.getVolume() * fator : 0})
   }).then(function (r) { return r.json(); }).then(function (ordens) {
     ordens.forEach(function (o) {
       if (!t) return;
@@ -136,6 +164,7 @@ class _Janela(wx.Frame):
         self.ao_contar = ao_contar
         self.web = web.WebView.New(self, url=endereco, backend=web.WebViewBackendEdge)
         self.web.AddScriptMessageHandler("javes")
+        self.web.AddUserScript(ABAFAR)
         self.web.AddUserScript(SITE)
         self.web.Bind(web.EVT_WEBVIEW_SCRIPT_MESSAGE_RECEIVED, lambda e: self.ao_contar(e.GetString()))
         self.web.Bind(web.EVT_WEBVIEW_NEWWINDOW, lambda e: None)      # nada abre outra janela
@@ -222,7 +251,7 @@ class Tocador:
 
         A página toca quase muda, e a pessoa ouve a transmissão que volta do servidor. Assim
         o volume da sala e o volume para ela ficam separados."""
-        return min(100.0, 100.0 / self.volume) if self.volume >= 1 else 1.0
+        return min(5000.0, 100.0 / self.volume) if self.volume > 0 else 1.0
 
     def ir_ao_site(self):
         """Troca o tocador incorporado pela página do vídeo em youtube.com."""

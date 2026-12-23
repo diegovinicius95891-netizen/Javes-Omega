@@ -79,6 +79,21 @@ Function PrepararPasta
   ${EndIf}
 FunctionEnd
 
+; Renomear falha se algum arquivo da pasta estiver aberto, e aí nada é apagado pela metade.
+Function TirarPasta
+  Pop $1
+  ${If} ${FileExists} "$INSTDIR\$1\*.*"
+    RMDir /r "$INSTDIR\$1.antiga"
+    ClearErrors
+    Rename "$INSTDIR\$1" "$INSTDIR\$1.antiga"
+    ${If} ${Errors}
+      MessageBox MB_OK|MB_ICONSTOP "O ${NOME} está aberto. Feche o programa e instale de novo." /SD IDOK
+      Abort
+    ${EndIf}
+    RMDir /r "$INSTDIR\$1.antiga"
+  ${EndIf}
+FunctionEnd
+
 Section
   SetOutPath "$INSTDIR"
   ClearErrors
@@ -89,6 +104,18 @@ Section
   ${EndIf}
   FileClose $0
   Delete "$INSTDIR\teste.tmp"
+  ; as pastas do programa são trocadas inteiras; dados, sdk e sons da pessoa ficam
+  Push "lib"
+  Call TirarPasta
+  Push "programa"
+  Call TirarPasta
+  Push "apoio"
+  Call TirarPasta
+  Push "versoes"
+  Call TirarPasta
+  RMDir /r "$INSTDIR\atualizacao"
+  Delete "$INSTDIR\atual.txt"
+  Delete "$INSTDIR\baixando.zip"
   File /r "${ORIGEM}/*"
   Delete "$INSTDIR\experiencia.txt"
   Delete "$INSTDIR\recusada.txt"
@@ -112,6 +139,9 @@ SectionEnd
 
 Section "Uninstall"
   ; só o que o programa criou; as configurações em %APPDATA% ficam
+  RMDir /r "$INSTDIR\programa"
+  RMDir /r "$INSTDIR\lib"
+  RMDir /r "$INSTDIR\atualizacao"
   RMDir /r "$INSTDIR\versoes"
   RMDir /r "$INSTDIR\apoio"
   Delete "$INSTDIR\Javes_Omega.exe"

@@ -100,6 +100,7 @@ PADRAO = {
     "midia_volume": 50,
     "midia_volume_eu": 50,        # o quanto eu mesmo ouço da minha transmissão
     "midia_repetir": False,
+    "busca_tipo": "musica",       # "musica", "playlist" ou "canal"
     "clube_email": "",
     "clube_senha": "",            # só se a pessoa quiser continuar conectada; vai protegida pelo Windows
     "gravar_pasta": "",

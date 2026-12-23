@@ -1,18 +1,31 @@
 """Onde fica cada coisa. O programa instalado e o portátil têm a mesma organização:
 
-Javes_Omega.exe        abre a versão indicada em atual.txt
-atual.txt              versão do programa e número do conjunto de apoio
-versoes/1.0.0/         o programa (esta pasta, chamada aqui de APP)
-apoio/1/               Python, wxPython, yt-dlp e Deno
+Javes_Omega.exe        abre o programa e termina as atualizações
+programa/              o código (esta pasta, chamada aqui de APP)
+lib/                   Python, wxPython, yt-dlp e Deno
+atualizacao/           só durante uma atualização
 portatil.txt           só no portátil: os dados ficam em "dados", ao lado do programa
+
+As versões até a 1.4 usavam versoes/X.Y.Z, apoio/N e atual.txt. Na primeira abertura depois
+da atualização o programa ainda roda de lá, e na seguinte o Javes_Omega.exe reorganiza tudo.
 """
 import os
 import shutil
 
 APP = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-_BASE = os.path.dirname(os.path.dirname(APP))
-# Fora dessa organização, o programa está rodando direto do código
-BASE = _BASE if os.path.isfile(os.path.join(_BASE, "atual.txt")) else None
+
+
+def _achar_base():
+    """(pasta do programa, se ela ainda usa a organização antiga). None se roda direto do código."""
+    pai = os.path.dirname(APP)
+    if os.path.basename(APP).lower() == "programa" and os.path.isfile(os.path.join(pai, "Javes_Omega.exe")):
+        return pai, False
+    if os.path.isfile(os.path.join(os.path.dirname(pai), "atual.txt")):
+        return os.path.dirname(pai), True
+    return None, False
+
+
+BASE, ORGANIZACAO_ANTIGA = _achar_base()
 PORTATIL = bool(BASE) and os.path.isfile(os.path.join(BASE, "portatil.txt"))
 EXTERNOS = os.path.join(APP, "externos")
 _ROAMING = os.environ.get("APPDATA") or os.path.expanduser("~")

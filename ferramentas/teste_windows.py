@@ -75,6 +75,7 @@ rodar(20, lambda: t.estado["estado"] == 1 or t.estado["erro"])
 print("incorporado:", t.estado, "volume", t.volume, "ganho", t.ganho())
 if t.estado["estado"] == -2 and not t.estado["erro"]:
     print("AVISO: o tocador incorporado não respondeu; o programa passaria para a página")
+ok("o tocador incorporado toca abafado", rodar(5, lambda: 0 < t.volume < 1))
 ok("achou o processo do tocador", tocador.processo_do_tocador() > 0)
 crus = []
 contou = t.contou
@@ -105,6 +106,7 @@ t.janela.web.AddUserScript("""(function () {
 t.ir_ao_site()
 rodar(30, lambda: t.estado["estado"] == 1 or t.recado)
 print("site:", t.estado, "recado:", ascii(t.recado), "volume", t.volume, "ganho", t.ganho())
+ok("a página do YouTube toca abafada", 0 < t.volume < 1)
 ok("a página do YouTube conversa com o programa", t.estado["estado"] != -2)
 if t.estado["estado"] != 1:
     ok("o aviso do YouTube chegou ao programa", bool(t.recado))

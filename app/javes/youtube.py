@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import urllib.parse
 
 from .config import PASTA
 
@@ -16,6 +17,10 @@ PYTHON = os.path.join(PASTA_PY, "python.exe")     # sys.executable costuma ser o
 DENO = next((d for d in (os.path.join(PASTA_PY, "deno.exe"), os.path.join(PASTA_PY, "Scripts", "deno.exe"))
              if os.path.isfile(d)), "")
 LINK = re.compile(r"https?://\S+", re.I)
+PLAYLIST = re.compile(r"[?&]list=[\w-]+")
+CANAL = re.compile(r"https?://(?:[\w-]+\.)*youtube\.com/(?:channel/[\w-]+|c/[^/?#]+|user/[^/?#]+|@[^/?#]+)", re.I)
+TIPOS = [("musica", "Músicas e vídeos"), ("playlist", "Playlists"), ("canal", "Canais")]
+FILTROS = {"musica": "", "playlist": "EgIQAw%3D%3D", "canal": "EgIQAg%3D%3D"}     # o mesmo filtro do site
 DO_YOUTUBE = re.compile(r"https?://([\w-]+\.)*(youtube\.com|youtu\.be)/", re.I)
 SEM_JANELA = 0x08000000
 SEM_REDE = "O YouTube não respondeu. Confira a internet e tente de novo"
@@ -99,6 +104,7 @@ def tempo(segundos):
 
 
 def _ler_busca(texto):
+    """Devolve os resultados. Playlist e canal têm "abrir", com o endereço da lista de vídeos."""
     dados = json.loads(texto)
     itens = dados.get("entries") if "entries" in dados else [dados]
     achados = []
@@ -106,16 +112,45 @@ def _ler_busca(texto):
         endereco = (i or {}).get("webpage_url") or (i or {}).get("url") or ""
         if not LINK.match(endereco):       # resultado vazio ou vídeo removido
             continue
-        canal = i.get("channel") or i.get("uploader") or ""
-        achados.append({"titulo": i.get("title") or "Sem título", "canal": canal, "endereco": endereco,
-                        "duracao": tempo(i["duration"]) if i.get("duration") else "ao vivo ou sem duração"})
+        canal = i.get("channel") or i.get("uploader") or dados.get("channel") or ""
+        item = {"titulo": i.get("title") or canal or "Sem título", "canal": canal, "endereco": endereco, "abrir": ""}
+        if PLAYLIST.search(endereco) and "v=" not in endereco:
+            n = i.get("playlist_count")
+            item.update(abrir=endereco, duracao="playlist" + (", %d vídeos" % n if n else ""))
+        elif CANAL.search(endereco):
+            n = i.get("channel_follower_count")
+            item.update(abrir=CANAL.search(endereco).group() + "/videos", canal="",
+                        duracao="canal" + (", %s inscritos" % _milhar(n) if n else ""))
+        else:
+            item["duracao"] = tempo(i["duration"]) if i.get("duration") else "ao vivo ou sem duração"
+        achados.append(item)
     return achados
 
 
-def buscar(texto, ao_terminar, quantos=20):
+def _milhar(n):
+    return "{:,}".format(int(n)).replace(",", ".")
+
+
+def buscar(texto, tipo, ao_terminar, quantos=20):
+    """tipo é uma das chaves de TIPOS. Um link abre o vídeo, a playlist ou o canal dele."""
     link = LINK.match(texto)
-    alvo = link.group() if link else "ytsearch%d:%s" % (quantos, texto)
-    return Tarefa(_comando("--flat-playlist", "--dump-single-json", "--", alvo), _ler_busca, ao_terminar, 60)
+    if link:
+        canal = CANAL.search(link.group())
+        if canal or PLAYLIST.search(link.group()) and "v=" not in link.group():
+            return abrir(canal.group() + "/videos" if canal else link.group(), ao_terminar)
+        alvo = link.group()
+    elif FILTROS[tipo]:
+        alvo = "https://www.youtube.com/results?" + urllib.parse.urlencode({"search_query": texto, "sp": FILTROS[tipo]})
+    else:
+        alvo = "ytsearch%d:%s" % (quantos, texto)
+    return Tarefa(_comando("--flat-playlist", "--playlist-end", str(quantos), "--dump-single-json", "--", alvo),
+                  _ler_busca, ao_terminar, 60)
+
+
+def abrir(endereco, ao_terminar, quantos=200):
+    """Os vídeos de uma playlist ou de um canal, na ordem do YouTube."""
+    return Tarefa(_comando("--flat-playlist", "--playlist-end", str(quantos), "--dump-single-json", "--", endereco),
+                  _ler_busca, ao_terminar, 90)
 
 
 def atualizar(ao_terminar):
