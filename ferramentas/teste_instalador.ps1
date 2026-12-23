@@ -55,6 +55,8 @@ Start-Process "$velha\Javes_Omega.exe" -ArgumentList "--depois-de", $p[0].Proces
 Start-Sleep 3; Parar; Esperar 14
 Conferir "reiniciar troca e limpa" ((& $rodando) -and (Test-Path "$velha\programa\marca.txt") -and -not (Test-Path "$velha\atualizacao"))
 $instalar = Start-Process $exe -ArgumentList "/S", "/PORTATIL", "/D=$velha" -Wait -PassThru
-Conferir "instalar por cima do programa aberto não estraga nada" ((Test-Path "$velha\lib\pythonw.exe") -and (Test-Path "$velha\programa\Javes_Omega.pyw"))
+Conferir "instalar por cima do programa aberto não estraga nada" ((Test-Path "$velha\lib\pythonw.exe") -and (Test-Path "$velha\programa\marca.txt"))
 Parar
+Start-Process $exe -ArgumentList "/S", "/PORTATIL", "/D=$velha" -Wait
+Conferir "com ele fechado instala por cima" ((Test-Path "$velha\lib\pythonw.exe") -and (Test-Path "$velha\programa\Javes_Omega.pyw") -and -not (Test-Path "$velha\programa\marca.txt") -and (Test-Path "$velha\dados\config.json"))
 exit 0

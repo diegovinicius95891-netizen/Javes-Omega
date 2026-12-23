@@ -10,7 +10,9 @@
 
    Se a versão nova não abrir, a próxima abertura desfaz a troca. Quando ela abre, o próprio
    programa apaga a pasta atualizacao inteira. As versões até a 1.4 usavam versoes\ e apoio\. */
+#define _WIN32_WINNT 0x0A00
 #include <windows.h>
+#include <tlhelp32.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <wchar.h>
@@ -54,12 +56,34 @@ static int gravar(const wchar_t *nome, const char *versao, int numero) {
     return MoveFileExW(t, c, MOVEFILE_REPLACE_EXISTING);
 }
 
-/* Com o programa aberto, a lib não pode ser renomeada. Sem este teste, abrir duas vezes seguidas
-   mexeria na pasta de uma cópia que ainda está começando. */
+/* Algum programa desta pasta está aberto? O Windows deixa renomear a pasta de um programa em
+   uso, e a cópia aberta perderia os arquivos, então a troca só acontece com tudo fechado. */
+static int aberto_agora(void) {
+    HANDLE foto = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    PROCESSENTRY32W e; e.dwSize = sizeof e;
+    size_t n = wcslen(base); int achou = 0;
+    for (int ok = Process32FirstW(foto, &e); ok && !achou; ok = Process32NextW(foto, &e)) {
+        wchar_t c[TAM]; DWORD tam = TAM;
+        if (e.th32ProcessID == GetCurrentProcessId()) continue;
+        HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, e.th32ProcessID);
+        if (!p) continue;
+        if (QueryFullProcessImageNameW(p, 0, c, &tam) && !_wcsnicmp(c, base, n) && c[n] == L'\\') {
+            const wchar_t *resto = c + n + 1;
+            achou = !_wcsnicmp(resto, L"lib\\", 4) || !_wcsnicmp(resto, L"apoio\\", 6) ||
+                    !_wcsnicmp(resto, L"programa\\", 9) || !_wcsnicmp(resto, L"versoes\\", 8);
+        }
+        CloseHandle(p);
+    }
+    CloseHandle(foto);
+    return achou;
+}
+
 static int em_uso(void) {
-    if (!existe(L"lib")) return 0;
-    if (!mover(L"lib", L"lib.teste")) return 1;
-    return !mover(L"lib.teste", L"lib");
+    for (int n = 0; n < tentativas; n++) {
+        if (!aberto_agora()) return 0;
+        Sleep(100);
+    }
+    return 1;
 }
 
 /* Devolve ao lugar o que estava em antes\. Vale também para uma troca interrompida no meio. */
@@ -102,7 +126,6 @@ static void trocar(const char *versao) {
 
 static void atualizar(void) {
     char versao[32]; int vezes, nada;
-    if (existe(L"lib.teste") && !existe(L"lib")) mover(L"lib.teste", L"lib");
     if (!existe(L"atualizacao") || em_uso()) return;
     if (ler(L"atualizacao\\experiencia.txt", versao, &vezes, &nada) >= 1) {
         int completa = !existe(L"atualizacao\\pronta.txt");
@@ -121,7 +144,7 @@ static void reorganizar(void) {
     char versao[32]; int apoio, nada; wchar_t velha[TAM], velho[TAM];
     if (existe(L"programa") || ler(L"atual.txt", versao, &apoio, &nada) < 2 || existe(L"experiencia.txt")) return;
     _snwprintf(velha, TAM, L"versoes\\%hs", versao); _snwprintf(velho, TAM, L"apoio\\%d", apoio);
-    if (!existe(velha) || (!existe(velho) && !existe(L"lib"))) return;
+    if (!existe(velha) || (!existe(velho) && !existe(L"lib")) || em_uso()) return;
     if (existe(velho)) {
         if (!mover(velho, L"lib")) return;
         gravar(L"lib\\numero.txt", "0", apoio);

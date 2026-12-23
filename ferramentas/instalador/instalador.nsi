@@ -79,18 +79,17 @@ Function PrepararPasta
   ${EndIf}
 FunctionEnd
 
-; Renomear falha se algum arquivo da pasta estiver aberto, e aí nada é apagado pela metade.
-Function TirarPasta
+; O executável em uso não abre para escrita. Assim nada é apagado com o programa aberto.
+Function ConferirFechado
   Pop $1
-  ${If} ${FileExists} "$INSTDIR\$1\*.*"
-    RMDir /r "$INSTDIR\$1.antiga"
+  ${If} ${FileExists} "$INSTDIR\$1"
     ClearErrors
-    Rename "$INSTDIR\$1" "$INSTDIR\$1.antiga"
+    FileOpen $2 "$INSTDIR\$1" a
     ${If} ${Errors}
       MessageBox MB_OK|MB_ICONSTOP "O ${NOME} está aberto. Feche o programa e instale de novo." /SD IDOK
       Abort
     ${EndIf}
-    RMDir /r "$INSTDIR\$1.antiga"
+    FileClose $2
   ${EndIf}
 FunctionEnd
 
@@ -105,14 +104,14 @@ Section
   FileClose $0
   Delete "$INSTDIR\teste.tmp"
   ; as pastas do programa são trocadas inteiras; dados, sdk e sons da pessoa ficam
-  Push "lib"
-  Call TirarPasta
-  Push "programa"
-  Call TirarPasta
-  Push "apoio"
-  Call TirarPasta
-  Push "versoes"
-  Call TirarPasta
+  Push "lib\pythonw.exe"
+  Call ConferirFechado
+  Push "apoio\1\pythonw.exe"
+  Call ConferirFechado
+  RMDir /r "$INSTDIR\lib"
+  RMDir /r "$INSTDIR\programa"
+  RMDir /r "$INSTDIR\apoio"
+  RMDir /r "$INSTDIR\versoes"
   RMDir /r "$INSTDIR\atualizacao"
   Delete "$INSTDIR\atual.txt"
   Delete "$INSTDIR\baixando.zip"
