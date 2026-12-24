@@ -2,13 +2,17 @@
 
     teste_voz.py PASTA_COM_TT5SRV     sem argumento, baixa o servidor junto com o SDK
 """
+import ctypes
 import faulthandler
+import math
 import os
 import random
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 os.environ.setdefault("JAVES_DADOS", tempfile.mkdtemp())
@@ -65,7 +69,7 @@ eu._mic_windows = lambda: "prova"
 ok("entrou na sala", entrar(eu, "eu") and entrar(outro, "outro"))
 meu = eu.getMyUserID()
 outro.enableAudioBlockEvent(meu, VOZ, True)
-chegou, demoras = [0], []
+chegou, demoras, som = [0], [], []
 
 
 def andar(segundos):
@@ -83,7 +87,9 @@ def andar(segundos):
         while outro.getMessage(0).nClientEvent:
             pass
         while b := outro.acquireUserAudioBlock(VOZ, meu):
-            chegou[0] += b.contents.nSamples
+            k = b.contents
+            chegou[0] += k.nSamples
+            som.append(struct.unpack("<%dh" % (k.nSamples * k.nChannels), ctypes.string_at(k.lpRawAudio, 2 * k.nSamples * k.nChannels))[::k.nChannels])
             outro.releaseUserAudioBlock(b)
         time.sleep(0.02)
 
@@ -111,17 +117,47 @@ def escuta(nome):
     ok(nome, chegou[0] > 4000)
 
 
+acabou = threading.Event()
+acabou.set()
+
+
 def conversar(voz):
     fim = time.perf_counter() + SEGUNDOS
     vezes = 0
     while time.perf_counter() < fim:
         v = random.randrange(1, 25) if voz else None
-        aplicar(True, False, v, canal)
+        pc = (random.randrange(1001),) if not acabou.is_set() else ()
+        aplicar(True, False, v, canal, *pc)
         andar(random.random() * 0.3)
-        aplicar(False, False, v, canal)
+        aplicar(False, False, v, canal, *pc)
         andar(random.random() * 0.25)
         vezes += 1
     return vezes
+
+
+def forcas(nome):
+    """Quanto chegou do microfone, que é um tom de 200 Hz, e do computador, que é um de 700."""
+    andar(0.6)
+    som.clear()
+    andar(1)
+    x = [v for parte in som for v in parte][:9600]
+    r = []
+    for hz in (200, 700):
+        w = 2 * math.pi * hz / 48000
+        r.append(round(2 * math.hypot(sum(v * math.cos(w * i) for i, v in enumerate(x)),
+                                      sum(v * math.sin(w * i) for i, v in enumerate(x))) / max(1, len(x))))
+    print(nome, "microfone", r[0], "computador", r[1])
+    return r
+
+
+def computador():
+    """Faz o papel da captura do Windows, de outra linha de execução e no passo dela."""
+    n, inicio = 0, time.perf_counter()
+    while not acabou.is_set():
+        while n * 0.01 < time.perf_counter() - inicio:
+            eu.por_pc(struct.pack("<960f", *[0.1 * math.sin(2 * math.pi * 700 * (n * 480 + i // 2) / 48000) for i in range(960)]))
+            n += 1
+        time.sleep(0.004)
 
 
 canal = 1
@@ -135,6 +171,32 @@ escuta("a voz mudada chega na sala")
 aplicar(True, False, None, 1)
 andar(1)
 ok("a voz normal volta", not eu.modificador and eu.falando())
+acabou.clear()
+threading.Thread(target=computador, daemon=True).start()
+aplicar(False, False, None, 1, 1000)
+m, c = forcas("microfone fechado:")
+ok("o som do computador sai pelo microfone fechado", c > 2000 and m < 60)
+aplicar(True, False, None, 1, 1000)
+m, c = forcas("microfone aberto:")
+ok("abrir junta a voz ao som", c > 2000 and m > 2000)
+aplicar(False, False, None, 1, 1000)
+m, c = forcas("fechado de novo:")
+ok("fechar tira só a voz", c > 2000 and m < 60)
+aplicar(True, False, None, 1, 200)
+m, c = forcas("computador em 20 por cento:")
+ok("o volume mexe só no som do computador", 300 < c < 1200 and m > 2000)
+eu.cfg["microfone"] = 0
+aplicar(True, False, None, 1, 1000)
+m, c = forcas("ganho do microfone em zero:")
+ok("o ganho mexe só no microfone", c > 2000 and m < 60)
+eu.cfg["microfone"] = 50
+aplicar(True, False, None, 1)
+andar(1)
+m, c = forcas("sem o computador:")
+ok("volta a ser só a voz", m > 2000 and c < 60 or not eu.modificador)
+print(conversar(True), "falas com a voz mudada e o som junto")
+ok("com o som junto não trava", resumo("computador"))
+acabou.set()
 for n, (taxa, canais) in enumerate(((24000, 2), (48000, 2), (16000, 1), (8000, 1), (48000, 1))):
     aplicar(False, False, 2, 0)
     eu.saiu_do_canal()

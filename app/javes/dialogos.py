@@ -25,7 +25,8 @@ def confirmar(pai, texto, titulo=NOME):
 
 def escolher_sim(pai, texto, titulo, sim, nao):
     """Pergunta com dois botões de nome próprio. Devolve True para o primeiro."""
-    with wx.MessageDialog(pai, texto, titulo, wx.YES_NO | wx.ICON_INFORMATION) as d:
+    # a caixa do próprio Windows não deixaria o Tab funcionar na conversa privada aberta ao lado
+    with wx.GenericMessageDialog(pai, texto, titulo, wx.YES_NO | wx.ICON_INFORMATION) as d:
         d.SetYesNoLabels(sim, nao)
         return d.ShowModal() == wx.ID_YES
 
@@ -681,7 +682,7 @@ class JanelaPrivada(wx.Frame):
 
     def __init__(self, pai, uid, nome, enviar, ao_fechar, antigas=()):
         super().__init__(pai, title="Mensagens com " + nome, size=(560, 420))
-        self.uid, self.enviar, self.ao_fechar = uid, enviar, ao_fechar
+        self.uid, self.enviar, self.ao_fechar, self.lendo = uid, enviar, ao_fechar, False
         p = wx.Panel(self)
         f = Formulario(p)
         self.lista = f.lista("&Conversa:")
@@ -703,10 +704,19 @@ class JanelaPrivada(wx.Frame):
             copiar(inteiro(self.lista))
         elif e.GetKeyCode() in (wx.WXK_RETURN, wx.WXK_NUMPAD_ENTER) and self.FindFocus() is self.lista:
             if inteiro(self.lista):
-                with DialogoTexto(self, "Mensagem", inteiro(self.lista)) as d:
-                    d.ShowModal()
+                self.lendo = True
+                try:
+                    with DialogoTexto(self, "Mensagem", inteiro(self.lista)) as d:
+                        d.ShowModal()
+                finally:
+                    self.lendo = False
         else:
             e.Skip()
+
+    def liberar(self):
+        """Uma janelinha aberta no programa trava todas as outras. A conversa não precisa esperar por ela."""
+        if not self.lendo and not self.IsEnabled():
+            self.Enable()
 
     def ao_sair(self, e):
         self.ao_fechar(self)

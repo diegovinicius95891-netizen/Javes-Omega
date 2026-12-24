@@ -104,9 +104,14 @@ class _Fonte:
         self._pedacos, self._tamanho = collections.deque(), 0
         self._trava = threading.Lock()
         self.erro = ""
+        self.destino = None              # se houver, recebe o som direto, sem passar pela fila
         self.parada = threading.Event()
 
     def por(self, dados):
+        destino = self.destino
+        if destino:
+            destino(dados)
+            return
         with self._trava:
             self._pedacos.append(dados)
             self._tamanho += len(dados)
@@ -398,7 +403,34 @@ class AoVivo:
         antiga.fechar()
 
     def fechar(self):
+        self.soltar().fechar()
+
+    def soltar(self):
+        """Para de entregar e devolve a fonte ainda viva."""
         self._fechado.set()
-        self.fonte.fechar()
         threading.Thread(target=self._servidor.shutdown, daemon=True).start()
         self._servidor.server_close()
+        return self.fonte
+
+
+class ParaMicrofone:
+    """Entrega o som da fonte junto com a voz, sem endereço nem fila aqui. Mesmo uso do AoVivo."""
+    endereco = ""
+
+    def __init__(self, fonte, entregar):
+        self.fonte, self._entregar = fonte, entregar
+        fonte.destino = entregar
+
+    def trocar(self, fonte):
+        antiga, self.fonte = self.fonte, fonte
+        antiga.destino = lambda dados: None
+        fonte.destino = self._entregar
+        antiga.fechar()
+
+    def soltar(self):
+        self.fonte.destino = None
+        return self.fonte
+
+    def fechar(self):
+        self.fonte.destino = lambda dados: None
+        self.fonte.fechar()

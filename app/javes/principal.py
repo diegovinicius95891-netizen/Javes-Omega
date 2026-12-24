@@ -660,6 +660,8 @@ class Principal(wx.Frame):
             if not msg.nClientEvent:
                 break
             self.tratar(msg)
+        for j in list(self.privadas.values()):
+            j.liberar()
         self._verificar_ptt()
         if self.n.modificador and self.n.modificador.erro():
             logging.error("O microfone parou no modificador de voz: 0x%08X", self.n.modificador.erro() & 0xFFFFFFFF)
@@ -723,9 +725,10 @@ class Principal(wx.Frame):
         """Junta a tecla de falar, a ativação por voz e o microfone da transmissão."""
         falar = bool(self.meu_canal) and (self.ptt_ligado or self.mic_tx is True)
         quer = self.cfg["ativacao_voz"] and self.mic_tx is not False and self.na_frente()
-        canal = self.meu_canal if self.na_frente() or falar else 0
+        pc = ganho_da_sala(self.midia_volume.Value) if self._pc_no_microfone() else None
+        canal = self.meu_canal if self.na_frente() or falar or pc is not None else 0
         try:
-            self.n.aplicar_voz(falar, quer, self.voz if self.lista_voz.IsShown() else None, canal)
+            self.n.aplicar_voz(falar, quer, self.voz if self.lista_voz.IsShown() else None, canal, pc)
         except ErroVoz as erro:
             logging.error("Modificador de voz: %s", erro)
             self.voz = 0
@@ -733,6 +736,11 @@ class Principal(wx.Frame):
             self._mostrar_voz()
             self.lista_voz.SetSelection(0)
             self.problema("O modificador parou: %s. Você está com a voz normal" % erro)
+            if pc is not None:
+                wx.CallAfter(self.parar_midia)
+
+    def _pc_no_microfone(self):
+        return bool(self.midia and self.midia.get("no_microfone"))
 
     def _verificar_ausencia(self):
         limite = self.cfg["ausente_segundos"]
@@ -940,7 +948,7 @@ class Principal(wx.Frame):
         if not s or not s["ultimo_canal"] or not self.meu_canal:
             return
         caminho = self.n.getChannelPath(self.meu_canal)
-        senha = self.senhas.get(self.meu_canal, "")
+        senha = self.senhas.get(self.meu_canal, "")      # a que o servidor deu a moderadores nunca é guardada
         for salvo in self.cfg["servidores"] + [self.cfg["ultimo_servidor"] or {}]:
             if salvo and all(salvo[c] == s[c] for c in ("nome", "endereco", "tcp", "usuario")):
                 salvo["canal"], salvo["senha_canal"] = caminho, senha
@@ -988,7 +996,7 @@ class Principal(wx.Frame):
         cid = self.n.getChannelIDFromPath(caminho) if caminho else 0
         if cid > 0:
             self.senhas[cid] = senha
-            self.comando(self.n.doJoinChannelByID(cid, senha), "entrar", cid)
+            self.comando(self.n.doJoinChannelByID(cid, senha or self._senha_de_moderador(cid)), "entrar", cid)
         elif self.cfg["entrar_raiz"]:
             if caminho:
                 self.registrar("Não encontrei o canal %s" % caminho)
@@ -1486,17 +1494,21 @@ class Principal(wx.Frame):
         self.cmd_pausar() if self.midia else self.tocar_midia()
 
     def parar_midia(self, avisar=True):
-        if self.midia:
+        no_microfone = self._pc_no_microfone()
+        if self.midia and not no_microfone:
             self.n.stopStreamingMediaFileToChannel()
         if self.ao_vivo:
             self.ao_vivo.fechar()
             self.ao_vivo = None
         if self.mic_tx is not None:
             self.mic_tx = None
-            self._aplicar_voz()
+            if not no_microfone:
+                self._aplicar_voz()
         if not self.midia:
             return
         self.midia = None
+        if no_microfone:
+            self._aplicar_voz()
         self.status_modo &= ~(TX_MIDIA | MIDIA_PAUSADA)
         self.enviar_status()
         self._mostrar_midia()
@@ -1505,7 +1517,7 @@ class Principal(wx.Frame):
 
     def _midia_mudou(self, info):
         M = T.MediaFileStatus
-        if not self.midia:
+        if not self.midia or self._pc_no_microfone():      # aí é só o resto da mídia que acabou de parar
             return
         ao_vivo = self.midia["tipo"] == "pc"
         if not ao_vivo and info.nStatus in (M.MFS_STARTED, M.MFS_PLAYING, M.MFS_PAUSED):
@@ -1535,6 +1547,7 @@ class Principal(wx.Frame):
         if self.midia:
             linhas = ["titulo", "volume", "volume_eu", "microfone"]
             if self.midia["tipo"] == "pc":
+                linhas.insert(1, "enviar")
                 if self.midia.get("programa"):
                     linhas += ["programa", "trocar", "atualizar"]
             else:
@@ -1611,6 +1624,9 @@ class Principal(wx.Frame):
         m = self.midia
         if linha == "titulo":
             return "Transmitindo: %s" % m["titulo"]
+        if linha == "enviar":
+            return "Enviar por: %s. Seta esquerda ou direita troca" % (
+                "microfone, junto com a voz" if self._pc_no_microfone() else "mídia")
         if linha == "tempo":
             return ("Tempo: %s de %s. Seta esquerda ou direita volta ou avança 10 segundos, com Control 1 minuto"
                     % (tempo(m["posicao"] // 1000), tempo(m["duracao"] // 1000)))
@@ -1647,6 +1663,8 @@ class Principal(wx.Frame):
             self._ir_para(m["posicao"])
             self._mostrar_midia()
             self._responder_lista(tempo(m["posicao"] // 1000))
+        elif linha == "enviar":
+            self.enviar_pc_por(not self._pc_no_microfone())
         elif linha == "volume":
             self.midia_volume.Value = max(0, min(100, self.midia_volume.Value + 5 * sentido))
             self.mudar_volume_midia()
@@ -1673,6 +1691,8 @@ class Principal(wx.Frame):
             self.transmissao.atualizar(tudo=True)
         elif linha == "microfone":
             self.abrir_microfone(self.mic_tx is not True)
+        elif linha == "enviar":
+            self.enviar_pc_por(not self._pc_no_microfone())
         elif linha == "atualizar":
             self.listar_programas()
             self._responder_lista("%d programas" % len(self.programas))
@@ -1728,16 +1748,54 @@ class Principal(wx.Frame):
                 self.transmissao.atualizar(tudo=True)
                 self.opcao("Transmitindo " + titulo)
                 return
-            vivo = captura.AoVivo(fonte)
-            if not self.iniciar_midia("pc", vivo.endereco, titulo):
-                vivo.fechar()
+            if not self._comecar_pc(fonte, titulo, self.cfg["pc_por_microfone"], pid, microfone):
+                fonte.fechar()
                 return
-            self.ao_vivo, self.midia["programa"], self.mic_tx = vivo, pid, microfone
-            self._aplicar_voz()
             if pid:
                 self.listar_programas(pid)
             self._mostrar_midia()
         self._em_fundo(criar, pronta)
+
+    def _comecar_pc(self, fonte, titulo, no_microfone, pid, microfone):
+        """Começa a mandar a fonte pela mídia ou junto com a voz. Se não der, a fonte continua viva."""
+        if no_microfone and not self.n.pode(R.USERRIGHT_TRANSMIT_VOICE):
+            no_microfone = False
+        if not no_microfone:
+            vivo = captura.AoVivo(fonte)
+            if not self.iniciar_midia("pc", vivo.endereco, titulo):
+                vivo.soltar()
+                return False
+        else:
+            if not self.pode_transmitir():
+                return False
+            self.parar_midia(avisar=False)
+            vivo = captura.ParaMicrofone(fonte, self.n.por_pc)
+            self.midia = {"tipo": "pc", "titulo": titulo, "endereco": "", "no_microfone": True,
+                          "pausado": False, "duracao": 0, "posicao": 0}
+        self.ao_vivo, self.midia["programa"], self.mic_tx = vivo, pid, microfone
+        self._aplicar_voz()
+        if no_microfone:
+            self.opcao("Transmitindo %s pelo microfone" % titulo)
+            if self.n.modificador and self.n.modificador.sem_microfone():
+                self.problema("Nenhum microfone abriu. Só o som do computador está indo")
+        return True
+
+    def enviar_pc_por(self, no_microfone):
+        """Troca o caminho sem parar de capturar."""
+        if not self.midia or not self.ao_vivo or self.preparando:
+            return
+        if no_microfone and not self.n.pode(R.USERRIGHT_TRANSMIT_VOICE):
+            self.problema("Você não tem permissão para falar neste servidor")
+            return
+        titulo, pid, microfone = self.midia["titulo"], self.midia.get("programa"), self.mic_tx
+        fonte, self.ao_vivo = self.ao_vivo.soltar(), None
+        self.parar_midia(avisar=False)
+        if not self._comecar_pc(fonte, titulo, no_microfone, pid, microfone):
+            fonte.fechar()
+            return
+        self.cfg["pc_por_microfone"] = no_microfone
+        self._mostrar_midia()
+        self._responder_lista("Pelo microfone" if no_microfone else "Pela mídia")
 
     def cmd_pc_tudo(self, microfone):
         self._transmitir_fonte(captura.FonteTudo, "todos os programas, menos este", microfone == "1")
@@ -2003,7 +2061,7 @@ class Principal(wx.Frame):
         A volta já vem com o volume da sala, então ele é descontado aqui: aumentar para os
         outros não aumenta para mim. No áudio do computador eu já ouço o próprio programa, e
         a volta fica muda."""
-        if not self.midia or not self.n.conectado():
+        if not self.midia or not self.n.conectado() or self._pc_no_microfone():
             return
         eu = self.n.getMyUserID()
         quero, sala = para_volume(self.midia_volume_eu.Value), ganho_da_sala(self.midia_volume.Value)
@@ -2020,7 +2078,9 @@ class Principal(wx.Frame):
 
     def mudar_volume_midia(self):
         self.cfg["midia_volume"] = self.midia_volume.Value
-        if self.midia:
+        if self._pc_no_microfone():
+            self._aplicar_voz()
+        elif self.midia:
             self.n.atualizar_transmissao(self.midia_volume.Value, self.midia["pausado"], IGNORAR)
             self._volume_proprio()
 
@@ -2333,7 +2393,9 @@ class Principal(wx.Frame):
         if u.szIPAddress:
             linhas.append("Endereço IP: " + u.szIPAddress)
         v = u.uVersion
-        linhas.append("Programa: %s %d.%d.%d" % (u.szClientName, v >> 16 & 255, v >> 8 & 255, v & 255))
+        # quem já diz a própria versão não precisa da versão do SDK atrás
+        linhas.append("Programa: " + (u.szClientName if re.search(r"\d\.\d", u.szClientName) else "%s %d.%d.%d" % (
+            u.szClientName, v >> 16 & 255, v >> 8 & 255, v & 255)))
         linhas.append("Número: %d" % u.nUserID)
         e = self.n.getUserStatistics(u.nUserID)
         total = e.nVoicePacketsRecv + e.nVoicePacketsLost
@@ -2575,14 +2637,29 @@ class Principal(wx.Frame):
         self.opcao("Mudo para todos %s" % ("ligado" if mudo else "desligado"))
 
     # ---- menu Canais
+    def _senha_de_moderador(self, cid):
+        """A senha da sala, se o servidor a mostrou a mim. Ele só faz isso para quem tem o direito de mudar
+        os canais ou é operador deste; confiro de novo aqui, porque o direito pode ter acabado."""
+        automaticos = list(self.n.getMyUserAccount().autoOperatorChannels)
+        if not (self.n.pode(R.USERRIGHT_MODIFY_CHANNELS) or self.n.operador(cid) or cid in automaticos):
+            return ""
+        c = self.n.getChannel(cid)
+        return c.szPassword if c.bPassword else ""
+
     def entrar(self, cid, perguntar=False):
         c = self.canais.get(cid)
         if not c:
             return
         senha = self.senhas.get(cid, "")
-        if perguntar or (c.bPassword and not senha and not self.n.admin()):
-            senha = D.pedir_texto(self, "Senha do canal %s:" % self.nome_canal(cid), "Entrar no canal", senha=True)
+        if perguntar or c.bPassword and not senha:
+            pronta = "" if perguntar else self._senha_de_moderador(cid)      # Enter de novo e entra
+            senha = D.pedir_texto(self, "Senha do canal %s%s:" % (self.nome_canal(cid), ", já preenchida" if pronta else ""),
+                                  "Entrar no canal", pronta, senha=True)
             if senha is None:
+                return
+            if senha == pronta:
+                self.senhas.pop(cid, None)
+                self.comando(self.n.doJoinChannelByID(cid, senha), "entrar", cid)
                 return
         self.senhas[cid] = senha
         self.comando(self.n.doJoinChannelByID(cid, senha), "entrar", cid)

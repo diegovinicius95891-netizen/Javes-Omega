@@ -1,3 +1,16 @@
+JAVES_ÔMEGA 1.8.0
+
+ÁUDIO DO COMPUTADOR PELO MICROFONE
+O áudio do computador agora sai junto com a tua voz. Na lista da transmissão, a linha Enviar por troca entre microfone e mídia, sem parar o som.
+Fechar e abrir o microfone mexe só na tua voz. O som continua.
+
+SENHA DAS SALAS PARA MODERADORES
+Quem pode mudar os canais, ou é operador da sala, encontra a senha já preenchida: Enter e Enter de novo.
+
+CORREÇÕES
+A conversa privada não trava mais quando outra janelinha do programa está aberta, como a da atualização.
+Nas informações do usuário, no Control I, aparece só a versão do programa.
+
 JAVES_ÔMEGA 1.7.0
 
 MODIFICADOR DE VOZ

@@ -1,4 +1,5 @@
-/* Modificador de voz: lê o microfone, muda a voz e entrega ao SDK do TeamTalk no lugar dele.
+/* Modificador de voz: lê o microfone, muda a voz, junta o som do computador quando ele vai pelo
+   microfone, e entrega ao SDK do TeamTalk no lugar do microfone dele.
 
    Fica fora do Python para o atraso ser pequeno e não depender da janela. Enquanto recebe o som
    daqui, o SDK não usa o microfone dele, então quem decide quando falar é este arquivo: a tecla
@@ -20,6 +21,8 @@
 
 #define SAIDA __declspec(dllexport)
 #define BLOCO 960                            /* 20 ms */
+#define FILA 16384                           /* som do computador à espera, em quadros; potência de 2 */
+#define FOLGA 1920                           /* 40 ms de reserva contra engasgos */
 
 typedef struct {                             /* AudioBlock do SDK */
     int32_t sessao, taxa, canais;
@@ -39,28 +42,57 @@ typedef struct {
     WCHAR aparelho[512];
     HANDLE linha, parar, pronto;
     volatile LONG voz, falar, por_voz, nivel, ganho, aberto, erro, pular, medido, recusas;
+    volatile LONG com_pc, volume_pc, sem_mic;
+    CRITICAL_SECTION trava;                  /* só da fila */
+    float fila[FILA][2], porta;
+    unsigned entrou, saiu;
+    int tocando;
     int cauda, silencio;                     /* em blocos */
     Mudador m;
     float junta[BLOCO];
     int tem;
     int taxa, canais;                        /* o formato do canal */
-    Filtro corta[3];
+    Filtro corta[2][3];
 } Modificador;
 
 /* O SDK recusa o som que não vem na taxa e nos canais do canal da sala. */
-static void converter(Modificador *o, float *x, int quantas, int16_t *pcm) {
-    if (o->taxa < TAXA)
-        for (int k = 0; k < 3; k++) for (int i = 0; i < BLOCO; i++) x[i] = filtro_passo(&o->corta[k], x[i]);
-    for (int i = 0; i < quantas; i++) {
-        float p = (float)i * TAXA / o->taxa, f = p - (int)p;
-        int a = (int)p;
-        float v = f && a + 1 < BLOCO ? x[a] * (1 - f) + x[a + 1] * f : x[a];
-        for (int c = 0; c < o->canais; c++) pcm[i * o->canais + c] = (int16_t)(LIMITAR(v, -1, 1) * 32767);
+static void converter(Modificador *o, float lados[2][BLOCO], int quantas, int16_t *pcm) {
+    for (int c = 0; c < o->canais; c++) {
+        float *x = lados[c];
+        if (o->taxa < TAXA)
+            for (int k = 0; k < 3; k++) for (int i = 0; i < BLOCO; i++) x[i] = filtro_passo(&o->corta[c][k], x[i]);
+        for (int i = 0; i < quantas; i++) {
+            float p = (float)i * TAXA / o->taxa, f = p - (int)p;
+            int a = (int)p;
+            float v = f && a + 1 < BLOCO ? x[a] * (1 - f) + x[a + 1] * f : x[a];
+            pcm[i * o->canais + c] = (int16_t)(LIMITAR(v, -1, 1) * 32767);
+        }
+    }
+}
+
+/* Soma o som do computador à voz. Ele chega no passo dele, então a fila tem uma pequena folga,
+   e o que passar de 120 ms é jogado fora para o atraso não crescer. */
+static void juntar_pc(Modificador *o, float lados[2][BLOCO]) {
+    float v = o->volume_pc / 1000.0f;
+    EnterCriticalSection(&o->trava);
+    unsigned tem = o->entrou - o->saiu;
+    if (tem > FOLGA * 3) { o->saiu = o->entrou - FOLGA; tem = FOLGA; }
+    if (!o->tocando && tem >= FOLGA) o->tocando = 1;
+    for (int i = 0; o->tocando && i < BLOCO; i++) {
+        if (o->saiu == o->entrou) { o->tocando = 0; break; }
+        float *q = o->fila[o->saiu++ & (FILA - 1)];
+        if (o->canais == 2) { lados[0][i] += q[0] * v; lados[1][i] += q[1] * v; }
+        else lados[0][i] += (q[0] + q[1]) * .5f * v;
+    }
+    LeaveCriticalSection(&o->trava);
+    for (int c = 0; c < o->canais; c++) for (int i = 0; i < BLOCO; i++) {
+        float y = lados[c][i], a = fabsf(y);
+        if (a > .85f) lados[c][i] = copysignf(.85f + .14f * tanhf((a - .85f) / .14f), y);
     }
 }
 
 static void entregar(Modificador *o, const float *x) {
-    int voz = o->voz;
+    int voz = o->voz, pc = o->com_pc;
     if (voz != o->m.qual) mudador_zerar(&o->m, voz);
     /* o mesmo cálculo de nível do SDK, já com o ganho do microfone */
     float soma = 0, entra[BLOCO], sai[BLOCO];
@@ -73,39 +105,50 @@ static void entregar(Modificador *o, const float *x) {
     } else o->silencio = 0;
     int fala = o->falar || o->silencio;
     if (fala) o->cauda = mudador_cauda(voz) / 20;
-    /* com a tecla solta, o microfone não entra: a sala só ouve o resto do eco */
-    if (fala || o->por_voz) memcpy(entra, x, sizeof entra); else memset(entra, 0, sizeof entra);
+    /* com a tecla solta, o microfone não entra: a sala só ouve o resto do eco. Com o som do
+       computador junto, a transmissão nunca fecha, então a ativação por voz também passa por aqui,
+       e o ganho do microfone é dado aqui para não mexer no som do computador */
+    float alvo = fala || (o->por_voz && !pc) ? 1 : 0, ganho = pc ? o->ganho / 1000.0f : 1;
+    for (int i = 0; i < BLOCO; i++) {
+        o->porta += LIMITAR(alvo - o->porta, -1 / 240.0f, 1 / 240.0f);
+        entra[i] = x[i] * o->porta * ganho;
+    }
     mudador_passo(&o->m, entra, sai, BLOCO);
     if (!fala && o->cauda) o->cauda--;
-    if (fala || o->cauda) {
+    if (fala || o->cauda || pc) {
         InterlockedExchange(&o->aberto, 1);
         if (o->pular > 0) { InterlockedDecrement(&o->pular); return; }
         if (o->qual_canal(o->tt) != o->canal) return;
         int16_t pcm[BLOCO * 2];
         int quantas = BLOCO * o->taxa / TAXA;
-        converter(o, sai, quantas, pcm);
+        float lados[2][BLOCO];
+        memcpy(lados[0], sai, sizeof sai);
+        memcpy(lados[1], sai, sizeof sai);
+        if (pc) juntar_pc(o, lados);
+        converter(o, lados, quantas, pcm);
         Bloco b = {o->sessao, o->taxa, o->canais, pcm, quantas, 0, 1};
         /* seguidas; quem olha decide abrir outra sessão */
         InterlockedExchange(&o->recusas, o->entregar(o->tt, &b) ? 0 : o->recusas + 1);
     } else InterlockedExchange(&o->aberto, 0);
 }
 
-/* Um tom de 200 Hz no lugar do microfone, para testar onde não há placa de som. */
-static void provar(Modificador *o) {
+/* No lugar do microfone: silêncio, quando só o som do computador vai, ou um tom de 200 Hz nos testes. */
+static void sem_aparelho(Modificador *o, float forca) {
     DWORD inicio = GetTickCount();
     unsigned n = 0;
     SetEvent(o->pronto);
     while (WaitForSingleObject(o->parar, 5) == WAIT_TIMEOUT)
         for (; n * 20 < GetTickCount() - inicio; n++) {
-            for (int i = 0; i < BLOCO; i++) o->junta[i] = .1f * sinf(2 * PI * (i % 240) / 240);
+            for (int i = 0; i < BLOCO; i++) o->junta[i] = forca * sinf(2 * PI * (i % 240) / 240);
             entregar(o, o->junta);
+            if (!forca && !o->com_pc) { InterlockedExchange(&o->erro, E_FAIL); return; }
         }
     InterlockedExchange(&o->aberto, 0);
 }
 
 static DWORD WINAPI rodar(void *p) {
     Modificador *o = p;
-    if (!lstrcmpW(o->aparelho, L"prova")) { provar(o); return 0; }
+    if (!lstrcmpW(o->aparelho, L"prova")) { sem_aparelho(o, .1f); return 0; }
     IMMDeviceEnumerator *lista = NULL;
     IMMDevice *mic = NULL;
     IAudioClient *cliente = NULL;
@@ -125,7 +168,8 @@ static DWORD WINAPI rodar(void *p) {
     if (SUCCEEDED(hr)) hr = IAudioClient_SetEventHandle(cliente, evento);
     if (SUCCEEDED(hr)) hr = IAudioClient_GetService(cliente, &IID_IAudioCaptureClient, (void **)&captura);
     if (SUCCEEDED(hr)) hr = IAudioClient_Start(cliente);
-    InterlockedExchange(&o->erro, FAILED(hr) ? hr : 0);
+    InterlockedExchange(&o->erro, FAILED(hr) && !o->com_pc ? hr : 0);
+    InterlockedExchange(&o->sem_mic, FAILED(hr));
     SetEvent(o->pronto);
     while (SUCCEEDED(hr) && WaitForMultipleObjects(2, espera, FALSE, 200) != WAIT_OBJECT_0) {
         UINT32 n = 0;
@@ -140,7 +184,9 @@ static DWORD WINAPI rodar(void *p) {
             IAudioCaptureClient_ReleaseBuffer(captura, n);
         }
     }
-    if (FAILED(hr)) InterlockedExchange(&o->erro, hr);   /* o microfone foi tirado, por exemplo */
+    /* o microfone foi tirado, por exemplo; o som do computador segue sem ele */
+    if (FAILED(hr) && o->com_pc) { InterlockedExchange(&o->sem_mic, 1); sem_aparelho(o, 0); }
+    else if (FAILED(hr)) InterlockedExchange(&o->erro, hr);
     InterlockedExchange(&o->aberto, 0);
     if (captura) { IAudioClient_Stop(cliente); IAudioCaptureClient_Release(captura); }
     if (cliente) IAudioClient_Release(cliente);
@@ -156,11 +202,13 @@ SAIDA const char *mv_nome(int n) { return n >= 0 && n < QUANTAS ? VOZES[n].nome 
 
 /* Começa a ler o microfone. Quem chama confere mv_erro logo depois. */
 SAIDA Modificador *mv_abrir(void *tt, Entregar funcao, QualCanal qual_canal, int canal, int sessao,
-                              const WCHAR *aparelho, int voz, int taxa, int canais) {
+                              const WCHAR *aparelho, int voz, int taxa, int canais, int com_pc, int volume_pc) {
     Modificador *o = calloc(1, sizeof *o);
     if (!o) return NULL;
     o->taxa = LIMITAR(taxa, 8000, TAXA); o->canais = canais == 2 ? 2 : 1;
-    for (int k = 0; k < 3; k++) filtro_fazer(&o->corta[k], o->taxa * .43f, 0);
+    for (int k = 0; k < 6; k++) filtro_fazer(&o->corta[k / 3][k % 3], o->taxa * .43f, 0);
+    o->com_pc = com_pc; o->volume_pc = volume_pc;
+    InitializeCriticalSection(&o->trava);
     o->qual_canal = qual_canal; o->canal = canal; o->sessao = sessao;
     o->tt = tt; o->entregar = funcao; o->ganho = 1000; o->nivel = 2;
     if (aparelho) lstrcpynW(o->aparelho, aparelho, 512);
@@ -180,6 +228,21 @@ SAIDA void mv_por_voz(Modificador *o, int liga, int nivel, int ganho) {
     InterlockedExchange(&o->ganho, ganho);
     InterlockedExchange(&o->por_voz, liga);
 }
+SAIDA void mv_pc(Modificador *o, int liga, int volume) {
+    InterlockedExchange(&o->volume_pc, volume);
+    InterlockedExchange(&o->com_pc, liga);
+}
+/* Quadros em float, dois canais, 48000 por segundo. Pode ser chamada de outra linha de execução. */
+SAIDA void mv_por_pc(Modificador *o, const float *som, int quadros) {
+    EnterCriticalSection(&o->trava);
+    for (int i = 0; i < quadros; i++) {
+        float *q = o->fila[o->entrou++ & (FILA - 1)];
+        q[0] = som[2 * i]; q[1] = som[2 * i + 1];
+        if (o->entrou - o->saiu > FILA) o->saiu++;
+    }
+    LeaveCriticalSection(&o->trava);
+}
+SAIDA int mv_sem_microfone(Modificador *o) { return o->sem_mic; }
 SAIDA int mv_falando(Modificador *o) { return o->aberto; }
 SAIDA int mv_nivel(Modificador *o) { return o->medido; }
 SAIDA int mv_recusas(Modificador *o) { return o->recusas; }
@@ -191,6 +254,7 @@ SAIDA void mv_fechar(Modificador *o) {
     if (o->linha) { WaitForSingleObject(o->linha, INFINITE); CloseHandle(o->linha); }
     CloseHandle(o->parar);
     CloseHandle(o->pronto);
+    DeleteCriticalSection(&o->trava);
     free(o);
 }
 

@@ -100,6 +100,7 @@ PADRAO = {
     "midia_arquivo": "",
     "midia_volume": 100,          # para a sala; 100 é o som original
     "midia_repetir": False,
+    "pc_por_microfone": True,     # o áudio do computador sai junto com a voz, e não na mídia
     "clube_email": "",
     "clube_senha": "",            # só se a pessoa quiser continuar conectada; vai protegida pelo Windows
     "gravar_pasta": "",

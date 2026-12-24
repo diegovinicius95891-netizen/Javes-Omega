@@ -230,16 +230,28 @@ class Nucleo(T.TeamTalk):
         s = codec.speex if codec.nCodec == T.Codec.SPEEX_CODEC else codec.speex_vbr
         return {0: 8000, 1: 16000}.get(s.nBandmode, 32000), 1
 
-    def aplicar_voz(self, falar, por_voz, voz, canal):
+    def ganho_do_microfone(self):
+        """Em milésimos. Se o canal controla o ganho, o meu não vale."""
+        return 1000 if self.canal_agc and self.canal_agc.bEnableAGC else para_volume(self.cfg["microfone"])
+
+    def por_pc(self, dados):
+        m = self.modificador
+        if m:
+            m.por_pc(dados)
+
+    def aplicar_voz(self, falar, por_voz, voz, canal, pc=None):
         """Decide por onde a voz sai: direto do SDK, ou pelo modificador, com ele no lugar do microfone.
 
         O SDK não aceita os dois juntos, então um só começa quando o outro acabou. A voz 0 é a
-        normal; com o modificador já aberto ela passa por ele sem mudança, e None fecha tudo."""
+        normal; com o modificador já aberto ela passa por ele sem mudança, e None fecha tudo.
+        pc: o volume do som do computador que vai junto com a voz, em milésimos, ou None."""
         self.por_voz = por_voz
         self.voz_pendente = True
         if time.monotonic() < self.espera_sdk:   # ele está encerrando a sessão anterior
             return
-        if canal and (voz or voz == 0 and self.canal_da_sessao == canal):
+        # com o som do computador junto, o ganho do microfone é dado só na voz, antes da mistura
+        T._SetSoundInputGainLevel(self._tt, self.ganho_do_microfone() if pc is None else 1000)
+        if canal and (voz or pc is not None or voz == 0 and self.canal_da_sessao == canal):
             T._EnableVoiceTransmission(self._tt, False)
             T._EnableVoiceActivation(self._tt, False)
             if self.canal_da_sessao != canal:
@@ -249,8 +261,8 @@ class Nucleo(T.TeamTalk):
             if not self.modificador:
                 self.modificador = Modificador(
                     self._tt, T._InsertAudioBlock, T._GetMyChannelID, canal, self.sessao_de_voz, self._mic_windows(),
-                    voz, self._formato(self.getChannel(canal).audiocodec))
-            self.modificador.ajustar(voz, falar, por_voz, self.cfg["nivel_voz"], T._GetSoundInputGainLevel(self._tt))
+                    voz or 0, self._formato(self.getChannel(canal).audiocodec), pc)
+            self.modificador.ajustar(voz or 0, falar, por_voz, self.cfg["nivel_voz"], self.ganho_do_microfone(), pc)
             self.voz_pendente = False
             return
         self.fechar_modificador()
@@ -379,7 +391,7 @@ class Nucleo(T.TeamTalk):
             p.nPreprocessor = T.AudioPreprocessorType.TEAMTALK_AUDIOPREPROCESSOR
             p.ttpreprocessor.nGainLevel = 1000
         T._SetSoundInputPreprocessEx(self._tt, byref(p))
-        T._SetSoundInputGainLevel(self._tt, 1000 if canal else para_volume(c["microfone"]))
+        T._SetSoundInputGainLevel(self._tt, self.ganho_do_microfone())
         T._SetSoundOutputVolume(self._tt, para_volume(c["volume"]))
         T._SetVoiceActivationLevel(self._tt, c["nivel_voz"])
 

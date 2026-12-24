@@ -25,6 +25,10 @@ Ao escrever, no chat e nas mensagens privadas, Shift Enter começa uma linha nov
 
 TRANSMITIR, NO ALT Y
 Áudio do computador: todos os programas menos este, com ou sem o microfone, ou um programa aberto que você escolhe. No modo de todos os programas, a voz do NVDA também vai junto. Precisa do Windows 10 versão 2004 ou mais novo.
+O áudio do computador sai pelo microfone, junto com a tua voz. Na lista da transmissão, a linha Enviar por troca entre microfone e mídia, sem parar o som, e o programa lembra a última escolha.
+Pelo microfone, a linha Microfone fecha e abre só a tua voz, e o som continua. O volume na sala mexe só no som do computador, o ganho do microfone só na tua voz, e o modificador também só muda a voz. Você aparece como falando enquanto transmite, e quem ouve não consegue abaixar só o som do computador.
+A redução de ruído e o ganho automático continuam ligados e podem mudar o som. Se ficar estranho, desligue os dois em Preferências, guia Sistema de som, ou envie pela mídia.
+Servidor que não deixa transmitir mídia também não deixa transmitir o computador pelo microfone.
 Arquivo do computador: toca um arquivo de mídia.
 Enquanto você transmite, aparece uma lista antes das guias. Setas para cima e para baixo andam nela. Setas para a esquerda e a direita mudam o tempo, o volume, o microfone e o programa. Control com seta para cima ou para baixo muda o volume na sala em qualquer linha. Com Shift junto, muda o volume para mim.
 São dois volumes: na sala é o quanto os outros ouvem, e 100 por cento é o som original do arquivo, e para mim é o quanto você ouve da tua própria transmissão. Um não mexe no outro, e com o para mim em zero você não ouve nada. Se você zerar o da sala, também fica sem ouvir, porque o que você ouve é a própria transmissão. No áudio do computador, o volume para você fica no próprio programa que está tocando. Mas ali, se você abaixar, a sala também pode ouvir mais baixo. Enter pausa, para, atualiza a lista de programas ou troca de programa.
@@ -36,6 +40,9 @@ Para saber como a sala te ouve, ligue Ouvir a mim mesmo na mesma lista. Use fone
 Fechar volta à voz normal e tira a lista. O programa sempre abre com a voz normal.
 Funciona com a tecla de falar e com a ativação por voz. O ganho do microfone, a redução de ruído e o ganho automático continuam valendo. O cancelamento de eco não vale para a voz mudada.
 Para abrir com uma tecla, escolha uma em Preferências, guia Atalhos.
+
+SENHA DAS SALAS PARA MODERADORES
+Se a tua conta pode mudar os canais, ou se você é operador da sala, a senha já vem preenchida: Enter na sala e Enter de novo. Quem manda a senha é o servidor, e só para quem tem esse direito. Ela não fica guardada no computador.
 
 GÊNERO NA SALA
 O gênero aparece no fim da linha de cada pessoa. Em Preferências, guia Exibição, escolha entre texto, emoji ou não mostrar. O teu fica na guia Geral.
