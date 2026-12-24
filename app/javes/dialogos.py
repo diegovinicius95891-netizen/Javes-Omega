@@ -954,6 +954,8 @@ class Preferencias(wx.Dialog):
                 ("confirmar_saida", "&Perguntar antes de sair do programa"),
                 ("salvar_historico", "Guardar as mensagens de canal e globais neste &computador")):
             self._caixa(f, chave, rotulo)
+        self.mostrar_genero = f.escolha("&Gênero das pessoas na sala:", ["Não mostrar", "Em texto", "Em emoji"],
+                                        self.cfg["mostrar_genero"])
 
     def conexao(self, p, f):
         self._caixa(f, "atualizar_sozinho", "Atualização automática: &baixar sozinho as versões novas do programa")
@@ -1145,6 +1147,7 @@ class Preferencias(wx.Dialog):
             c[chave] = [i for i in lista.ids if i not in lista.desligados()]
         c.update(
             apelido=self.apelido.Value.strip() or "Sem nome", genero=self.genero.Selection,
+            mostrar_genero=self.mostrar_genero.Selection,
             status_msg=self.status.Value, ausente_segundos=self.ausente.Value,
             ausente_msg=self.ausente_msg.Value, np_status=self.np_status.Value,
             np_resposta=self.np_resposta.Value, np_repetir=self.np_repetir.Value, ptt_teclas=self.teclas,

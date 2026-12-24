@@ -26,6 +26,7 @@ E, F, S, R = T.ClientEvent, T.ClientFlags, T.StreamType, T.UserRight
 MODO = 0xFF
 GENEROS = (0x0, 0x100, 0x1000)                 # masculino, feminino, neutro
 GENERO_MASCARA = 0x1100
+GENERO_ESCRITO = {1: ("masculino", "feminino", "neutro"), 2: ("\U0001F468", "\U0001F469", "neutro")}
 TODOS = 0xFFF                                  # TT_CLASSROOM_FREEFORALL
 TX_MIDIA, MIDIA_PAUSADA = 0x800, 0x2000        # STATUSMODE_* de common.h
 
@@ -395,6 +396,7 @@ class Principal(wx.Frame):
             self.cmd_conectar()
             return
         atualizador.abriu_bem()
+        self.n.tocar("abertura")
         self._oferecer_novidades()
         if self.cfg.aviso:
             D.avisar(self, self.cfg.aviso)
@@ -551,6 +553,10 @@ class Principal(wx.Frame):
             partes.append("operador")
         if u.uUserType & T.UserType.USERTYPE_ADMIN:
             partes.append("administrador")
+        if self.cfg["mostrar_genero"] in GENERO_ESCRITO:
+            # como no cliente oficial: quem não informa nada aparece como masculino
+            g = 2 if u.nStatusMode & GENEROS[2] else 1 if u.nStatusMode & GENEROS[1] else 0
+            partes.append(GENERO_ESCRITO[self.cfg["mostrar_genero"]][g])
         return ", ".join(partes)
 
     def _ordem(self, chave):

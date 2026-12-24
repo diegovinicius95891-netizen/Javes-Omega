@@ -10,7 +10,7 @@ import winsound
 from ctypes import byref
 from types import SimpleNamespace
 
-from .pastas import achar_sdk, achar_sons
+from .pastas import EXTERNOS, achar_sdk, achar_sons
 
 sys.path.insert(0, os.path.join(achar_sdk() or "", "TeamTalkPy"))
 import TeamTalk5 as T  # noqa: E402
@@ -27,6 +27,7 @@ IGNORAR = T.TT_MEDIAPLAYBACK_OFFSET_IGNORE
 
 # id, arquivo, descrição (tabela de utilsound.cpp)
 SONS = [
+    ("abertura", "", "Abertura do programa"),          # este é do próprio programa
     ("entrou_canal", "newuser", "Usuário entrou no canal"),
     ("saiu_canal", "removeuser", "Usuário saiu do canal"),
     ("conexao_perdida", "serverlost", "Conexão com o servidor perdida"),
@@ -303,6 +304,8 @@ class Nucleo(T.TeamTalk):
 
     # ---- eventos sonoros --------------------------------------------------
     def arquivo_som(self, evento):
+        if evento == "abertura":
+            return os.path.join(EXTERNOS, "abertura.wav")
         nome = _ARQUIVO_SOM[evento] + ".wav"
         caminho = os.path.join(PASTA_SONS, self.cfg["sons_pacote"], nome)
         if not os.path.isfile(caminho):

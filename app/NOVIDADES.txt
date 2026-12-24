@@ -1,3 +1,11 @@
+JAVES_ÔMEGA 1.6.0
+
+SOM DE ABERTURA
+O programa toca um som próprio toda vez que abre. Dá para desligar na lista de eventos com som, em Preferências.
+
+GÊNERO NA SALA
+No fim da linha de cada pessoa aparece feminino, masculino ou neutro. Em Preferências, guia Exibição, você escolhe entre texto, emoji ou não mostrar.
+
 JAVES_ÔMEGA 1.5.1
 
 O PROGRAMA NÃO FECHA MAIS SOZINHO

@@ -45,6 +45,7 @@ PADRAO = {
     "mostrar_login": False,
     "mostrar_topico": True,
     "mostrar_status": True,
+    "mostrar_genero": 1,          # na sala: 0 não mostra, 1 em texto, 2 em emoji
     "mostrar_falando": True,
     "expandir_canais": True,
     "confirmar_saida": False,

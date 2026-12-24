@@ -5,7 +5,7 @@ INSTALAR
 Abra o instalador e escolha: instalar neste computador, ou portátil. A cópia portátil é uma pasta que guarda tudo dentro dela. As senhas salvas só abrem no computador em que foram digitadas.
 O SDK do TeamTalk, da BearWare.dk, não vem junto. Na primeira abertura, o programa oferece para baixar do site oficial. Precisa de internet, só nessa vez. Quem já tem o SDK pode escolher a pasta dele.
 Na primeira abertura, o SDK mostra um aviso em inglês dizendo que o período de teste vale por 30 dias. Aperte Enter.
-Os sons são os do TeamTalk. O programa usa os do TeamTalk instalado no computador, ou baixa do repositório oficial da BearWare.dk.
+Os sons são os do TeamTalk. O programa usa os do TeamTalk instalado no computador, ou baixa do repositório oficial da BearWare.dk. O som de abertura é do próprio programa, e pode ser desligado em Preferências, guia de eventos sonoros.
 
 ATUALIZAÇÕES
 O programa procura versões novas sozinho, baixa e pergunta se você quer reiniciar. Se preferir depois, a versão nova entra na próxima vez que você abrir. Em Ajuda, Procurar atualizações faz isso na hora. Para ligar ou desligar, use Ajuda, Atualização automática.
@@ -31,6 +31,10 @@ Arquivo do computador: toca um arquivo de mídia.
 Enquanto você transmite, aparece uma lista antes das guias. Setas para cima e para baixo andam nela. Setas para a esquerda e a direita mudam o tempo, o volume, o microfone e o programa. Control com seta para cima ou para baixo muda o volume na sala em qualquer linha. Com Shift junto, muda o volume para mim.
 São dois volumes: na sala é o quanto os outros ouvem, e 100 por cento é o som original do arquivo, e para mim é o quanto você ouve da tua própria transmissão. Um não mexe no outro, e com o para mim em zero você não ouve nada. Se você zerar o da sala, também fica sem ouvir, porque o que você ouve é a própria transmissão. No áudio do computador, o volume para você fica no próprio programa que está tocando. Mas ali, se você abaixar, a sala também pode ouvir mais baixo. Enter pausa, para, atualiza a lista de programas ou troca de programa.
 O volume da mídia que você ouve, a tua e a dos outros, começa no valor de Preferências, guia Sistema de som. Se você mudar a mídia de uma pessoa, a dela fica no valor escolhido.
+
+GÊNERO NA SALA
+O gênero aparece no fim da linha de cada pessoa. Em Preferências, guia Exibição, escolha entre texto, emoji ou não mostrar. O teu fica na guia Geral.
+Quem usa um programa que não informa o gênero aparece como masculino, porque é assim que o TeamTalk funciona.
 
 USUÁRIOS ONLINE E MOVER
 Control Shift U mostra todos os usuários do servidor, com apelido, conta e status. Enter manda mensagem. A tecla Aplicações abre as opções: volume, mudo, informações, operador, mover, chutar e banir, do canal ou do servidor. Só aparecem as opções que você tem direito de usar com aquela pessoa.
@@ -103,7 +107,7 @@ F7 criar canal
 Todos os outros aparecem nos menus e podem ser mudados em Preferências, guia Atalhos.
 
 ONDE FICAM OS DADOS
-Na pasta %APPDATA%\Javes_Omega, ou na pasta dados da cópia portátil: configurações, histórico de mensagens erros.log, com os detalhes de cada falha, e quedas.log, que mostra onde o programa estava se ele fechar sozinho. As senhas ficam protegidas pela tua conta do Windows. O histórico não é protegido. Ele pode ser desligado em Preferências, guia Exibição.
+Na pasta %APPDATA%\Javes_Omega, ou na pasta dados da cópia portátil: configurações, histórico de mensagens, erros.log, com os detalhes de cada falha, e quedas.log, que mostra onde o programa estava se ele fechar sozinho. As senhas ficam protegidas pela tua conta do Windows. O histórico não é protegido. Ele pode ser desligado em Preferências, guia Exibição.
 
 O QUE AINDA NÃO TEM
 Vídeo, área de trabalho compartilhada, login da BearWare.dk e lista pública de servidores.
