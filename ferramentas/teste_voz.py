@@ -35,6 +35,9 @@ time.sleep(4)
 from javes.config import Config  # noqa: E402
 from javes.nucleo import VIRTUAL, Nucleo, T  # noqa: E402
 
+# o SDK de teste mostra um aviso ao abrir e espera um clique, que aqui ninguém dá
+subprocess.Popen([sys.executable, "-X", "utf8", os.path.join(AQUI, "fechar_avisos.py"), "40"])
+faulthandler.dump_traceback_later(60, exit=True)
 falhas, VOZ, SEGUNDOS = [], T.StreamType.STREAMTYPE_VOICE, float(os.environ.get("SEGUNDOS", "60"))
 random.seed(5)
 
