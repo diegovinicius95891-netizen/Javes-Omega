@@ -5,7 +5,7 @@ import re
 
 import wx
 
-from . import NOME, historico, tocador, ttfile, youtube
+from . import NOME, historico, ttfile
 from .relogio import Relogio
 from .captura import programas_abertos
 from .config import CATEGORIAS, SERVIDOR_PADRAO, juntar_lados
@@ -1315,138 +1315,6 @@ class DialogoPrograma(Dialogo):
         return self.programas[self.lista.Selection]
 
 
-class DialogoYoutube(Dialogo):
-    """Pesquisa no YouTube. Enter em uma música transmite; em uma playlist ou canal, mostra os vídeos."""
-
-    def __init__(self, pai, dizer, ultima="", tipo="musica"):
-        super().__init__(pai, "Música do YouTube")
-        self.dizer, self.tarefa, self.item, self.atualizou = dizer, None, None, False
-        self.itens, self.voltas = [], []      # voltas: o que havia na lista antes de abrir uma playlist ou canal
-        self.pedido = None                    # o último pedido, para repetir depois de atualizar o buscador
-        self.busca = self.f.rotulado("&Pesquisar, ou colar um link:",
-                                     lambda: wx.TextCtrl(self, value=ultima, style=wx.TE_PROCESS_ENTER))
-        ids = [i for i, _ in youtube.TIPOS]
-        self.tipo = self.f.escolha("&Buscar por:", [n for _, n in youtube.TIPOS], ids.index(tipo) if tipo in ids else 0)
-        self.f.botao("P&rocurar", self.procurar)
-        self.lista = self.f.rotulado("&Resultados. Enter abre, Backspace volta:",
-                                     lambda: wx.ListBox(self, style=wx.LB_SINGLE | wx.WANTS_CHARS))
-        self.lista.SetMinSize((560, 240))
-        self.voltar_botao = self.f.botao("&Voltar aos resultados", self.voltar)
-        self.voltar_botao.Disable()
-        self.concluir()
-        self.FindWindow(wx.ID_OK).SetLabel("&Transmitir ou abrir")
-        self.busca.Bind(wx.EVT_TEXT_ENTER, lambda e: self.procurar())
-        self.lista.Bind(wx.EVT_LISTBOX_DCLICK, lambda e: self.transmitir())
-        self.lista.Bind(wx.EVT_KEY_DOWN, self.ao_teclar)
-        self.Bind(wx.EVT_BUTTON, lambda e: self.transmitir(), id=wx.ID_OK)
-        self.Fit()
-        self.busca.SetFocus()
-        self.busca.SelectAll()
-
-    def qual_tipo(self):
-        return youtube.TIPOS[self.tipo.Selection][0]
-
-    def ao_teclar(self, e):
-        if e.GetKeyCode() in (wx.WXK_RETURN, wx.WXK_NUMPAD_ENTER):
-            self.transmitir()
-        elif e.GetKeyCode() == wx.WXK_BACK:
-            self.voltar()
-        elif e.GetKeyCode() == wx.WXK_TAB:
-            self.lista.Navigate(wx.NavigationKeyEvent.IsBackward if e.ShiftDown() else wx.NavigationKeyEvent.IsForward)
-        else:
-            e.Skip()
-
-    def procurar(self):
-        texto = self.busca.Value.strip()
-        if not texto:
-            self.dizer("Escreva o que procurar")
-            return
-        if youtube.LINK.match(texto) and not youtube.DO_YOUTUBE.match(texto):
-            avisar(self, "Este link não é do YouTube.")
-            return
-        self.dizer("Procurando")
-        tipo = self.qual_tipo()
-        self._pedir(lambda fim: youtube.buscar(texto, tipo, fim), None, texto)
-
-    def _pedir(self, funcao, abrindo, texto=""):
-        """abrindo é o item de playlist ou canal que vai ser mostrado, ou None em uma busca nova."""
-        self.cancelar()
-        self.pedido = (funcao, abrindo, texto)
-        self._rodar(funcao, lambda r, erro: self.chegou(r, erro))
-
-    def _rodar(self, funcao, chegou):
-        def fim(resultado, erro):
-            wx.CallAfter(lambda: chegou(resultado, erro) if self and self.tarefa is tarefa else None)
-        tarefa = None
-        try:
-            tarefa = self.tarefa = funcao(fim)
-        except OSError as erro:
-            self.dizer("Não consegui abrir o buscador: %s" % erro)
-
-    def chegou(self, resultado, erro):
-        self.tarefa = None
-        funcao, abrindo, texto = self.pedido
-        if erro and youtube.LINK.match(texto) and tocador.VIDEO.search(texto):
-            # o buscador só daria o título; o tocador abre o link sem ele
-            erro, resultado = "", [{"titulo": "Vídeo do link", "canal": "", "duracao": "", "endereco": texto,
-                                    "abrir": ""}]
-        nome = youtube.DE_ARTISTA.sub("", abrindo["titulo"]) if abrindo else ""
-        if abrindo and nome != abrindo["titulo"] and (erro == youtube.SEM_VIDEOS or not erro and not resultado):
-            self.dizer("O YouTube não mostra os vídeos deste canal. Procurando músicas de " + nome)
-            self._pedir(lambda fim: youtube.buscar(nome, "musica", fim, 50), {**abrindo, "titulo": nome})
-            return
-        if erro and erro not in (youtube.SEM_REDE, youtube.SEM_VIDEOS) and not self.atualizou:
-            # o YouTube muda de vez em quando, e aí o buscador precisa da versão nova
-            self.atualizou = True
-            self.dizer("A busca falhou. Estou atualizando o buscador, aguarde")
-            self._rodar(youtube.atualizar, lambda r, e: self._pedir(*self.pedido))
-            return
-        if erro or not resultado:
-            recado = erro or ("Nenhum vídeo aqui" if abrindo else "Nenhum resultado")
-            self.dizer(recado)
-            avisar(self, recado.rstrip(".") + ".")
-            return
-        if abrindo:
-            self.voltas.append((self.itens, self.lista.Selection))
-            n = len(resultado)
-            self.dizer("%s, %d vídeo%s" % (abrindo["titulo"], n, "" if n == 1 else "s"))
-        else:
-            self.voltas = []
-        self._mostrar(resultado)
-
-    def _mostrar(self, itens, posicao=0):
-        self.itens = itens
-        self.lista.Set([", ".join(filter(None, (i["titulo"], i["canal"], i["duracao"]))) for i in itens])
-        self.lista.SetSelection(posicao)
-        self.lista.SetFocus()
-        self.voltar_botao.Enable(bool(self.voltas))
-
-    def voltar(self):
-        if not self.voltas:
-            self.dizer("Você já está nos resultados da busca")
-            return
-        self.cancelar()
-        self._mostrar(*self.voltas.pop())
-
-    def transmitir(self):
-        n = self.lista.Selection
-        if n == wx.NOT_FOUND:
-            self.procurar()
-            return
-        item = self.itens[n]
-        if item.get("abrir"):
-            self.dizer("Abrindo " + item["titulo"])
-            self._pedir(lambda fim: youtube.abrir(item["abrir"], fim), item)
-            return
-        self.item = item
-        self.EndModal(wx.ID_OK)
-
-    def cancelar(self):
-        if self.tarefa:
-            self.tarefa.cancelar()
-            self.tarefa = None
-
-
 # ------------------------------------------------------------------- fórum
 class DialogoEnvio(Dialogo):
     """Janela que só fecha quando o servidor confirma. Se falhar, o que foi escrito continua nela."""
@@ -1573,15 +1441,15 @@ class DialogoEscreverForum(DialogoEnvio):
 
 
 class ListaTransmissao(wx.ListBox):
-    """O que está sendo transmitido. Setas para cima e para baixo andam nos itens;
+    """A lista da transmissão e a do modificador de voz. Setas para cima e para baixo andam nos itens;
     para a esquerda e a direita mudam o valor; Enter aciona. Control com seta para cima
     ou para baixo muda o volume na sala de qualquer linha, e com Shift junto, o volume para mim."""
 
-    def __init__(self, pai, dono):
+    def __init__(self, pai, texto, ajustar, acionar):
         super().__init__(pai, style=wx.LB_SINGLE | wx.WANTS_CHARS)
-        self.dono, self.linhas = dono, []
+        self.texto, self.ajustar, self.acionar, self.linhas = texto, ajustar, acionar, []
         self.Bind(wx.EVT_KEY_DOWN, self.ao_teclar)
-        self.Bind(wx.EVT_LISTBOX_DCLICK, lambda e: self.dono.transmissao_acionar(self.atual()))
+        self.Bind(wx.EVT_LISTBOX_DCLICK, lambda e: self.acionar(self.atual()))
 
     def atual(self):
         n = self.GetSelection()
@@ -1590,7 +1458,7 @@ class ListaTransmissao(wx.ListBox):
     def montar(self, linhas):
         antes = self.atual()
         self.linhas = linhas
-        self.Set([self.dono.transmissao_texto(li) for li in linhas])
+        self.Set([self.texto(li) for li in linhas])
         if linhas:
             self.SetSelection(linhas.index(antes) if antes in linhas else 0)
 
@@ -1601,7 +1469,7 @@ class ListaTransmissao(wx.ListBox):
         for n, li in enumerate(self.linhas):
             if com_foco and not tudo and n == self.GetSelection():
                 continue
-            texto = self.dono.transmissao_texto(li)
+            texto = self.texto(li)
             if texto != self.GetString(n):
                 escolhida = self.GetSelection()
                 self.SetString(n, texto)
@@ -1611,12 +1479,11 @@ class ListaTransmissao(wx.ListBox):
     def ao_teclar(self, e):
         k = e.GetKeyCode()
         if k in (wx.WXK_LEFT, wx.WXK_RIGHT) and not e.AltDown():
-            self.dono.transmissao_ajustar(self.atual(), 1 if k == wx.WXK_RIGHT else -1, e.ControlDown())
+            self.ajustar(self.atual(), 1 if k == wx.WXK_RIGHT else -1, e.ControlDown())
         elif k in (wx.WXK_UP, wx.WXK_DOWN) and e.ControlDown():
-            self.dono.transmissao_ajustar("volume_eu" if e.ShiftDown() else "volume", 1 if k == wx.WXK_UP else -1,
-                                          False)
+            self.ajustar("volume_eu" if e.ShiftDown() else "volume", 1 if k == wx.WXK_UP else -1, False)
         elif k in (wx.WXK_RETURN, wx.WXK_NUMPAD_ENTER, wx.WXK_SPACE):
-            self.dono.transmissao_acionar(self.atual())
+            self.acionar(self.atual())
         elif k == wx.WXK_TAB:
             self.Navigate(wx.NavigationKeyEvent.IsBackward if e.ShiftDown() else wx.NavigationKeyEvent.IsForward)
         else:

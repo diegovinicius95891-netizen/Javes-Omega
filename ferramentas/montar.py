@@ -57,9 +57,6 @@ def montar_apoio(python, rodas, destino):
                 dados = re.match(r"[^/]+\.data/(\w+)/(.+)", nome)
                 if not dados:
                     z.extract(nome, pacotes)
-                elif dados[1] == "scripts" and nome.endswith("deno.exe"):
-                    with z.open(nome) as de, open(os.path.join(destino, "deno.exe"), "wb") as para:
-                        shutil.copyfileobj(de, para)
                 elif dados[1] in ("purelib", "platlib"):
                     para = os.path.join(pacotes, dados[2])
                     os.makedirs(os.path.dirname(para), exist_ok=True)
@@ -71,7 +68,7 @@ def montar_apoio(python, rodas, destino):
             for lingua in os.listdir(pasta):
                 if not lingua.startswith("pt"):
                     shutil.rmtree(os.path.join(pasta, lingua))
-    for obrigatorio in ("pythonw.exe", "python.exe", "deno.exe", "Lib/site-packages/wx/WebView2Loader.dll"):
+    for obrigatorio in ("pythonw.exe", "python.exe", "Lib/site-packages/wx/core.py"):
         if not os.path.isfile(os.path.join(destino, obrigatorio)):
             raise SystemExit("Faltou " + obrigatorio)
 
@@ -115,6 +112,8 @@ def main():
     subprocess.run(["x86_64-w64-mingw32-gcc", "-O2", "-s", "-municode", "-mwindows", "-static", "-finput-charset=UTF-8",
                     os.path.join(AQUI, "iniciador.c"), "-o", iniciador], check=True)
     shutil.copyfile(iniciador, os.path.join(programa, "Javes_Omega.exe"))
+    subprocess.run(["x86_64-w64-mingw32-gcc", "-O2", "-s", "-shared", "-static", os.path.join(AQUI, "modificador", "modificador.c"),
+                    "-o", os.path.join(programa, "externos", "modificador.dll"), "-lole32"], check=True)
     nome = "Javes_Omega-%s-programa.zip" % versao
     compactar(programa, os.path.join(a.saida, nome))
     with open(os.path.join(a.saida, "atualizacao.json"), "w", encoding="utf-8") as f:

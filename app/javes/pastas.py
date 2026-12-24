@@ -2,7 +2,7 @@
 
 Javes_Omega.exe        abre o programa e termina as atualizações
 programa/              o código (esta pasta, chamada aqui de APP)
-lib/                   Python, wxPython, yt-dlp e Deno
+lib/                   Python e wxPython
 atualizacao/           só durante uma atualização
 portatil.txt           só no portátil: os dados ficam em "dados", ao lado do programa
 
@@ -44,6 +44,7 @@ def preparar():
                             ignore=shutil.ignore_patterns("cache", "erros.log"))
             os.replace(DADOS + ".tmp", DADOS)
     os.makedirs(DADOS, exist_ok=True)
+    shutil.rmtree(os.path.join(DADOS, "cache"), ignore_errors=True)     # músicas das versões até a 1.3
     for nome in os.listdir(DADOS):
         if nome.startswith("baixando-"):       # sobra de um download interrompido
             shutil.rmtree(os.path.join(DADOS, nome), ignore_errors=True)

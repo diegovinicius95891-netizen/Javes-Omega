@@ -1,15 +1,12 @@
-"""Confere no Windows de verdade o que não dá para testar no Linux: o tocador e o download do SDK."""
+"""Confere no Windows de verdade o que não dá para testar no Linux: o download do SDK, o fórum, o modificador e as quedas."""
 import hashlib
 import os
 import sys
 import tempfile
-import time
 
 os.environ["JAVES_DADOS"] = tempfile.mkdtemp()
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app"))
-import wx  # noqa: E402
-
-from javes import pastas, sdk, tocador  # noqa: E402
+from javes import pastas, sdk  # noqa: E402
 
 falhas = []
 
@@ -51,80 +48,24 @@ except forum.ErroForum as e:
     print("recusa:", e)
     ok("conta inventada não entra", not forum.conta.aberta())
 
-app = wx.App()
-laco = wx.GUIEventLoop()
-wx.EventLoopBase.SetActive(laco)
-principal = wx.Frame(None, title="teste", size=(600, 400))
-principal.Show()
+from javes import modificador  # noqa: E402
 
+nomes = modificador.vozes()
+print(len(nomes), "vozes:", ", ".join(nomes))
+ok("vozes do modificador", nomes[0] == "Normal" and "Robô" in nomes and "Esquilo" in nomes)
+import ctypes  # noqa: E402
+import math  # noqa: E402
 
-def rodar(segundos, ate=lambda: False):
-    fim = time.time() + segundos
-    while time.time() < fim and not ate():
-        while laco.Pending():
-            laco.Dispatch()
-        app.ProcessPendingEvents()
-        laco.ProcessIdle()
-        time.sleep(0.02)
-    return ate()
-
-
-ok("WebView2 disponível", tocador.disponivel())
-t = tocador.Tocador("jNQXAC9IVRw", principal, lambda: None)
-rodar(20, lambda: t.estado["estado"] == 1 or t.estado["erro"])
-print("incorporado:", t.estado, "volume", t.volume, "ganho", t.ganho())
-if t.estado["estado"] == -2 and not t.estado["erro"]:
-    print("AVISO: o tocador incorporado não respondeu; o programa passaria para a página")
-ok("o tocador incorporado toca abafado", rodar(5, lambda: 0 < t.volume < 1))
-ok("achou o processo do tocador", tocador.processo_do_tocador() > 0)
-crus = []
-contou = t.contou
-
-
-def espiar(texto):
-    if "espia" in texto:
-        crus.append(texto)
-    else:
-        contou(texto)
-
-
-t.janela.ao_contar = espiar
-t.janela.web.AddUserScript("""(function () {
-  if (window.top !== window) return;
-  window.chrome.webview.addEventListener("message", function (e) {
-    window.chrome.webview.postMessage("espia eco " + e.data); });
-  setTimeout(function () {
-    var v = document.querySelector("video"), p = document.querySelector("#movie_player");
-    window.chrome.webview.postMessage("espia pagina " + location.href + " | " + document.title + " | video "
-      + (v ? [v.readyState, v.paused, v.muted, v.networkState, v.error && v.error.message].join(",") : "nenhum")
-      + " | classes " + (p ? p.className : "") + " | erros " + Array.from(document.querySelectorAll("[id*=error], [class*=error], yt-playability-error-supported-renderers"))
-        .filter(function (n) { return n.offsetParent && n.innerText; })
-        .slice(0, 6).map(function (n) { return n.tagName + "#" + n.id + "." + n.className + "=" + n.innerText.slice(0, 200); }).join(" ;; ")
-      + " | texto " + document.body.innerText.slice(0, 500));
-  }, 12000);
-})();""")
-t.ir_ao_site()
-rodar(30, lambda: t.estado["estado"] == 1 or t.recado)
-print("site:", t.estado, "recado:", ascii(t.recado), "volume", t.volume, "ganho", t.ganho())
-ok("a página do YouTube toca abafada", 0 < t.volume < 1)
-ok("a página do YouTube conversa com o programa", t.estado["estado"] != -2)
-if t.estado["estado"] != 1:
-    ok("o aviso do YouTube chegou ao programa", bool(t.recado))
-t.mandar("eco")
-ok("o programa consegue mandar ordens para a página", rodar(5, lambda: any("eco" in c for c in crus)))
-for cru in crus:
-    print(ascii(cru))
-if t.estado["estado"] == 1:
-    t.mandar("pausar")
-    ok("pausou no site", rodar(5, lambda: t.estado["estado"] == 2))
-    t.mandar("ir", 10)
-    ok("avançou no site", rodar(5, lambda: abs(t.estado["tempo"] - 10) < 1.5))
-    t.mandar("tocar")
-    ok("voltou a tocar no site", rodar(5, lambda: t.estado["estado"] == 1))
-else:
-    print("AVISO: o YouTube não tocou neste computador do GitHub; pausar e avançar não foram testados")
-t.fechar()
-rodar(1)
+d = modificador._carregar()
+N = 48000
+tom = (ctypes.c_float * N)(*[0.1 * math.sin(2 * math.pi * 200 * i / N) for i in range(N)])
+saiu = (ctypes.c_float * N)()
+voltas = []
+for n in range(len(nomes)):
+    d.mv_provar(n, tom, saiu, N)
+    voltas.append(sum(saiu[i] < 0 <= saiu[i + 1] for i in range(N // 2, N - 1)) * 2)
+print("tons de 200 Hz viram:", voltas)
+ok("o esquilo sobe o tom e a grossa desce", 325 < voltas[1] < 347 and 160 < voltas[nomes.index("Grossa")] < 176)
 import subprocess  # noqa: E402
 
 for modo in ("velho", "novo", "lista"):

@@ -4,12 +4,15 @@ Os nomes e as contas seguem o cliente oficial (Client/qtTeamTalk, arquivos
 utilsound.cpp e utiltt.cpp).
 """
 import math
+import ctypes
 import os
 import sys
+import time
 import winsound
 from ctypes import byref
 from types import SimpleNamespace
 
+from .modificador import Modificador
 from .pastas import EXTERNOS, achar_sdk, achar_sons
 
 sys.path.insert(0, os.path.join(achar_sdk() or "", "TeamTalkPy"))
@@ -157,6 +160,11 @@ def pacotes_de_som():
     return sorted(p for p in os.listdir(PASTA_SONS) if os.path.isdir(os.path.join(PASTA_SONS, p)))
 
 
+def tempo(segundos):
+    h, resto = divmod(int(segundos or 0), 3600)
+    return "%d:%02d:%02d" % (h, *divmod(resto, 60)) if h else "%d:%02d" % divmod(resto, 60)
+
+
 class Nucleo(T.TeamTalk):
     def __init__(self, cfg):
         self.cfg = cfg
@@ -166,11 +174,17 @@ class Nucleo(T.TeamTalk):
         self.entrada = self.saida = None
         self.canal_agc = None      # AudioConfig do canal atual, se ele controlar o ganho
         self._fechado = False
+        self.modificador = None    # modificador.Modificador, enquanto a voz está mudada
+        self.canal_da_sessao = 0   # o canal em que o SDK ainda espera a voz do modificador
+        self.sessao_de_voz, self.espera_sdk = 0, 0.0
+        self.por_voz = False       # a ativação por voz foi pedida
+        self.voz_pendente = False  # o SDK ainda não aceitou o último pedido
         self.filtro = lambda evento: True      # trocado pela janela, para o não perturbe
 
     def closeTeamTalk(self):
         if not getattr(self, "_fechado", True):
             self._fechado = True
+            self.fechar_modificador()
             super().closeTeamTalk()
 
     # ---- estado -----------------------------------------------------------
@@ -181,9 +195,89 @@ class Nucleo(T.TeamTalk):
         return self.tem(T.ClientFlags.CLIENT_AUTHORIZED)
 
     def falando(self):
+        if self.modificador:
+            return self.modificador.falando()
         f, C = self.getFlags(), T.ClientFlags
         return bool(f & C.CLIENT_TX_VOICE or
                     (f & C.CLIENT_SNDINPUT_VOICEACTIVATED and f & C.CLIENT_SNDINPUT_VOICEACTIVE))
+
+    def fechar_modificador(self):
+        if self.modificador:
+            self.modificador.fechar()
+            self.modificador, self.voz_pendente = None, True
+
+    def saiu_do_canal(self):
+        """O número do canal pode voltar com outro codec, então a sessão velha não serve mais."""
+        self.fechar_modificador()
+        if self.canal_da_sessao:
+            self.canal_da_sessao = -1
+
+    def _mic_windows(self):
+        """O identificador do microfone no Windows; vazio é o padrão de comunicação."""
+        if not self.entrada:
+            return ""
+        wasapi = [d for d in self.dispositivos() if d.nSoundSystem == T.SoundSystem.SOUNDSYSTEM_WASAPI and
+                  d.nMaxInputChannels > 0]
+        if self.entrada.nSoundSystem == T.SoundSystem.SOUNDSYSTEM_WASAPI:
+            return self.entrada.szDeviceID
+        nome = self.entrada.szDeviceName         # o WinMM corta o nome em 31 letras
+        return next((d.szDeviceID for d in wasapi if nome and d.szDeviceName.startswith(nome[:31])), "")
+
+    @staticmethod
+    def _formato(codec):
+        if codec.nCodec == T.Codec.OPUS_CODEC:
+            return codec.opus.nSampleRate, codec.opus.nChannels
+        s = codec.speex if codec.nCodec == T.Codec.SPEEX_CODEC else codec.speex_vbr
+        return {0: 8000, 1: 16000}.get(s.nBandmode, 32000), 1
+
+    def aplicar_voz(self, falar, por_voz, voz, canal):
+        """Decide por onde a voz sai: direto do SDK, ou pelo modificador, com ele no lugar do microfone.
+
+        O SDK não aceita os dois juntos, então um só começa quando o outro acabou. A voz 0 é a
+        normal; com o modificador já aberto ela passa por ele sem mudança, e None fecha tudo."""
+        self.por_voz = por_voz
+        self.voz_pendente = True
+        if time.monotonic() < self.espera_sdk:   # ele está encerrando a sessão anterior
+            return
+        if canal and (voz or voz == 0 and self.canal_da_sessao == canal):
+            T._EnableVoiceTransmission(self._tt, False)
+            T._EnableVoiceActivation(self._tt, False)
+            if self.canal_da_sessao != canal:
+                self.fechar_modificador()
+                self.canal_da_sessao = canal
+                self.sessao_de_voz += 1
+            if not self.modificador:
+                self.modificador = Modificador(
+                    self._tt, T._InsertAudioBlock, T._GetMyChannelID, canal, self.sessao_de_voz, self._mic_windows(),
+                    voz, self._formato(self.getChannel(canal).audiocodec))
+            self.modificador.ajustar(voz, falar, por_voz, self.cfg["nivel_voz"], T._GetSoundInputGainLevel(self._tt))
+            self.voz_pendente = False
+            return
+        self.fechar_modificador()
+        if self.canal_da_sessao:
+            if canal or falar:
+                self._encerrar_sessao(canal)
+            else:                                # sem canal, ou outra janela na frente: fica para depois
+                self.voz_pendente = False
+            return
+        certo = bool(T._EnableVoiceTransmission(self._tt, falar)) or not falar
+        if por_voz != self.tem(T.ClientFlags.CLIENT_SNDINPUT_VOICEACTIVATED):
+            certo = bool(T._EnableVoiceActivation(self._tt, por_voz)) and certo
+        self.voz_pendente = not certo
+
+    def _encerrar_sessao(self, canal):
+        """Devolve o microfone ao SDK. A sessão de outro canal não pode soltar o som velho aqui,
+        então um bloco de silêncio de uma sessão nova toma o lugar dela primeiro."""
+        if canal and canal != self.canal_da_sessao:
+            taxa, canais = self._formato(self.getChannel(canal).audiocodec)
+            silencio = ctypes.create_string_buffer(taxa // 50 * canais * 2)
+            b = T.AudioBlock()
+            self.sessao_de_voz += 1
+            b.nStreamID, b.nSampleRate, b.nChannels, b.nSamples = self.sessao_de_voz, taxa, canais, taxa // 50
+            b.lpRawAudio, b.uStreamTypes = ctypes.addressof(silencio), T.StreamType.STREAMTYPE_VOICE
+            T._InsertAudioBlock(self._tt, byref(b))
+        T._InsertAudioBlock(self._tt, None)
+        self.canal_da_sessao, self.espera_sdk = 0, time.monotonic() + 0.3
 
     def direitos(self):
         return T._GetMyUserRights(self._tt)
@@ -232,6 +326,7 @@ class Nucleo(T.TeamTalk):
     def iniciar_som(self):
         """initSoundDevices() do cliente oficial. Devolve uma lista de erros."""
         erros = []
+        self.fechar_modificador()              # quem chama, ou o relógio da janela, liga de novo
         T._CloseSoundInputDevice(self._tt)
         T._CloseSoundOutputDevice(self._tt)
         T._CloseSoundDuplexDevices(self._tt)

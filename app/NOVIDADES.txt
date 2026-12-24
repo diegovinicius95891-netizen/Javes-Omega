@@ -1,3 +1,13 @@
+JAVES_ÔMEGA 1.7.0
+
+MODIFICADOR DE VOZ
+No Alt Y, Modificador de voz abre uma lista antes das guias. Seta para a direita e para a esquerda troca a voz: esquilo, robô, criança, monstro, telefone, caverna e outras, 25 no total.
+Na mesma lista dá para ligar Ouvir a mim mesmo, para saber como ficou, e fechar para voltar à voz normal.
+
+YOUTUBE
+A transmissão do YouTube saiu do programa, com tudo o que era só dela.
+Nesta atualização o download é maior, porque a pasta lib também é trocada.
+
 JAVES_ÔMEGA 1.6.0
 
 SOM DE ABERTURA

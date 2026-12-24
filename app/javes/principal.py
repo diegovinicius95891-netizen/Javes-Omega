@@ -15,11 +15,12 @@ from datetime import datetime
 
 import wx
 
-from . import NOME, VERSAO, admin, atualizador, captura, dialogos as D, forum, historico, pastas, tocador, ttfile, youtube
+from . import NOME, VERSAO, admin, atualizador, captura, dialogos as D, forum, historico, pastas, ttfile
 from .config import CATEGORIA_DO_EVENTO, PASTA
 from .fala import Fala
+from .modificador import ErroVoz, vozes
 from .nucleo import (IGNORAR, Nucleo, T, erro_texto, foto, ganho_da_sala, para_volume, partes_de_texto,
-                     tamanho_legivel)
+                     tamanho_legivel, tempo)
 from .relogio import Relogio
 
 E, F, S, R = T.ClientEvent, T.ClientFlags, T.StreamType, T.UserRight
@@ -113,7 +114,7 @@ COMANDOS = [
     ("&Servidor", "", "propriedades", "&Propriedades do servidor...", "F9", False),
     ("&Servidor", "", "salvar_servidor", "&Salvar configuração", "Ctrl+Shift+S", False),
     ("&Servidor", "", "estatisticas", "&Estatísticas do servidor...", "Shift+F9", False),
-    ("Transmitir (&Y)", "", "youtube", "&Música do YouTube...", "", False),
+    ("Transmitir (&Y)", "", "modificador", "&Modificador de voz", "", False),
     ("Transmitir (&Y)", "&Áudio do computador", "pc_tudo:1", "&Todos os programas, menos este, com o microfone", "", False),
     ("Transmitir (&Y)", "&Áudio do computador", "pc_tudo:0", "Todos os programas, menos este, &sem o microfone", "", False),
     ("Transmitir (&Y)", "&Áudio do computador", "pc_programa", "Um &programa aberto...", "", False),
@@ -121,7 +122,6 @@ COMANDOS = [
     ("Transmitir (&Y)", "", "pausar", "&Pausar ou retomar", "Ctrl+P", False),
     ("Transmitir (&Y)", "", "parar_transmissao", "Pa&rar a transmissão", "", False),
     ("Transmitir (&Y)", "", "ir_transmissao", "&Ir para a lista da transmissão", "", False),
-    ("Transmitir (&Y)", "", "ir_tocador", "Ir para o &tocador do YouTube", "", False),
     ("A&juda", "", "ajuda", "&Manual", "F1", False),
     ("A&juda", "", "novidades_ajuda", "&Novidades desta versão", "", False),
     ("A&juda", "", "atualizacao_automatica", "Atualização a&utomática", "", True),
@@ -192,8 +192,8 @@ class Principal(wx.Frame):
         self.ao_vivo = None              # captura.AoVivo, quando a transmissão é do computador
         self.programas, self.programa_escolhido = [], 0
         self.mic_tx = None               # True aberto, False fechado, None como a pessoa deixou
-        self.preparando, self.ultima_busca = False, ""
-        self.tocador = None              # tocador.Tocador, enquanto toca uma música do YouTube
+        self.preparando = False
+        self.voz, self.vozes = 0, []     # a voz escolhida no modificador; 0 é a normal, e sempre começa nela
         self.passos = 0
         self.np = None                   # status anterior, enquanto o não perturbe está ativado
         self.np_avisados = {}            # usuário -> hora da última resposta automática
@@ -216,7 +216,7 @@ class Principal(wx.Frame):
         for erro in self.n.iniciar_som():
             self.registrar(erro)
         if cfg["ativacao_voz"]:
-            T._EnableVoiceActivation(self.n._tt, True)
+            self.n.aplicar_voz(False, True, None, 0)
         self._mostrar_nivel()
         self.arvore.SetFocus()
         self.rapido.Start(20)
@@ -269,7 +269,7 @@ class Principal(wx.Frame):
         for ident, valor in (("eco", c["cancelar_eco"]), ("agc", c["ganho_automatico"]),
                              ("ruido", c["reduzir_ruido"]), ("gravar", bool(self.gravando)),
                              ("pergunta", self.status_modo & MODO == 2), ("ouvir_me", c["ouvir_a_mim"]),
-                             ("ptt", c["ptt_ativo"]), ("ativacao", self.n.tem(F.CLIENT_SNDINPUT_VOICEACTIVATED)),
+                             ("ptt", c["ptt_ativo"]), ("ativacao", self.n.por_voz),
                              ("fala", c["fala_ativa"]), ("sons", c["sons_ativos"]),
                              ("mudo_todos", self.n.tem(F.CLIENT_SNDOUTPUT_MUTE)), ("nao_perturbe", self.np is not None),
                              ("atualizacao_automatica", c["atualizar_sozinho"])):
@@ -298,10 +298,15 @@ class Principal(wx.Frame):
         self.microfone = esq.nivel("&Ganho do microfone:", self.cfg["microfone"])
         self.nivel = esq.nivel("&Nível de ativação de voz:", self.cfg["nivel_voz"])
         self.rotulo_nivel = self.nivel.GetPrevSibling()
-        self.transmissao = esq.rotulado("Transmissão:", lambda: D.ListaTransmissao(p, self))
+        self.lista_voz = esq.rotulado("Modificador de voz:", lambda: D.ListaTransmissao(
+            p, self.voz_texto, self.voz_ajustar, self.voz_acionar))
+        self.lista_voz.SetMinSize((-1, 80))
+        self.lista_voz.GetPrevSibling().Hide()
+        self.lista_voz.Hide()
+        self.transmissao = esq.rotulado("Transmissão:", lambda: D.ListaTransmissao(
+            p, self.transmissao_texto, self.transmissao_ajustar, self.transmissao_acionar))
         self.transmissao.SetMinSize((-1, 130))
-        self.rotulo_transmissao = self.transmissao.GetPrevSibling()
-        self.rotulo_transmissao.Hide()
+        self.transmissao.GetPrevSibling().Hide()
         self.transmissao.Hide()
         self.guias = wx.Notebook(p)
         self.guias.SetName("Guias")
@@ -656,8 +661,19 @@ class Principal(wx.Frame):
                 break
             self.tratar(msg)
         self._verificar_ptt()
+        if self.n.modificador and self.n.modificador.erro():
+            logging.error("O microfone parou no modificador de voz: 0x%08X", self.n.modificador.erro() & 0xFFFFFFFF)
+            self.n.fechar_modificador()
+        elif self.n.modificador and self.n.modificador.recusado():
+            logging.error("O SDK recusou a voz do modificador; abrindo outra sessão")
+            self.n.fechar_modificador()
+            self.n.canal_da_sessao = 0
+        if self.n.voz_pendente:
+            self._aplicar_voz()
         falando = self.n.falando()
         if falando != self.eu_falando:
+            if self.n.modificador and self.n.por_voz and not self.ptt_ligado and self.mic_tx is not True:
+                self.n.tocar("transmissao_iniciada" if falando else "transmissao_parada")
             self.eu_falando = falando
             self.atualizar_item(("u", self.n.getMyUserID()))
 
@@ -667,7 +683,6 @@ class Principal(wx.Frame):
             self.atualizar_programa()
         if self.grupo.pronta and self.na_frente() and self.passos % 15 == 0:
             self._oferecer_reinicio()
-        self._acompanhar_tocador()
         self._volume_proprio()
         if self.reconectar_em:
             self.reconectar_em -= 1
@@ -706,10 +721,18 @@ class Principal(wx.Frame):
 
     def _aplicar_voz(self):
         """Junta a tecla de falar, a ativação por voz e o microfone da transmissão."""
-        self.n.enableVoiceTransmission(bool(self.meu_canal) and (self.ptt_ligado or self.mic_tx is True))
+        falar = bool(self.meu_canal) and (self.ptt_ligado or self.mic_tx is True)
         quer = self.cfg["ativacao_voz"] and self.mic_tx is not False and self.na_frente()
-        if quer != self.n.tem(F.CLIENT_SNDINPUT_VOICEACTIVATED):
-            T._EnableVoiceActivation(self.n._tt, quer)
+        canal = self.meu_canal if self.na_frente() or falar else 0
+        try:
+            self.n.aplicar_voz(falar, quer, self.voz if self.lista_voz.IsShown() else None, canal)
+        except ErroVoz as erro:
+            logging.error("Modificador de voz: %s", erro)
+            self.voz = 0
+            self.n.aplicar_voz(falar, quer, None, canal)
+            self._mostrar_voz()
+            self.lista_voz.SetSelection(0)
+            self.problema("O modificador parou: %s. Você está com a voz normal" % erro)
 
     def _verificar_ausencia(self):
         limite = self.cfg["ausente_segundos"]
@@ -823,6 +846,8 @@ class Principal(wx.Frame):
         elif e == E.CLIENTEVENT_SOUNDDEVICE_UNPLUGGED:
             self.registrar("Dispositivo de som desconectado: %s" % m.sounddevice.szDeviceName)
             self._som_mudou(True)
+        elif e == E.CLIENTEVENT_AUDIOINPUT and self.n.modificador and m.audioinputprogress.uQueueMSec > 400:
+            self.n.modificador.pular(m.audioinputprogress.uQueueMSec - 60)
 
     def _som_mudou(self, forcar=False):
         if forcar or not self.cfg["entrada_uid"] or not self.cfg["saida_uid"]:
@@ -885,6 +910,7 @@ class Principal(wx.Frame):
             self._parar_gravacao()
         self.parar_midia(avisar=False)
         self.ptt_ligado = False
+        self.n.saiu_do_canal()
         self.n.enableVoiceTransmission(False)
         self.n.canal_agc = None
         self.partes.clear()
@@ -1162,6 +1188,7 @@ class Principal(wx.Frame):
             canal = self.n.getChannel(u.nChannelID)
             self.cabeca_fila = False
             self._ajustar_ao_canal(canal)
+            self._aplicar_voz()
             self.listar_arquivos()
             self._titulo()
             item = self.itens.get(("c", u.nChannelID))
@@ -1193,6 +1220,7 @@ class Principal(wx.Frame):
                 self.opcao("Gravação encerrada porque você saiu do canal")
             self.meu_canal = 0
             self._transmitir_voz(False)
+            self.n.saiu_do_canal()
             if self.comandos_em_curso.get(self.comando_atual, (None,))[0] != "entrar":
                 self.parar_midia()       # trocar de canal não derruba a transmissão
             self.arquivos = []
@@ -1463,9 +1491,6 @@ class Principal(wx.Frame):
         if self.ao_vivo:
             self.ao_vivo.fechar()
             self.ao_vivo = None
-        if self.tocador:
-            self.tocador.fechar()
-            self.tocador = None
         if self.mic_tx is not None:
             self.mic_tx = None
             self._aplicar_voz()
@@ -1482,7 +1507,7 @@ class Principal(wx.Frame):
         M = T.MediaFileStatus
         if not self.midia:
             return
-        ao_vivo = self.midia["tipo"] in ("pc", "tocador")
+        ao_vivo = self.midia["tipo"] == "pc"
         if not ao_vivo and info.nStatus in (M.MFS_STARTED, M.MFS_PLAYING, M.MFS_PAUSED):
             self.midia["duracao"], self.midia["posicao"] = info.uDurationMSec, info.uElapsedMSec
         if info.nStatus == M.MFS_STARTED:
@@ -1505,7 +1530,7 @@ class Principal(wx.Frame):
 
     # ---- lista da transmissão
     def _mostrar_transmissao(self):
-        """A lista só existe na tela enquanto há uma transmissão, ou uma música sendo aberta."""
+        """A lista só existe na tela enquanto há uma transmissão."""
         linhas = []
         if self.midia:
             linhas = ["titulo", "volume", "volume_eu", "microfone"]
@@ -1516,21 +1541,67 @@ class Principal(wx.Frame):
                 linhas.insert(1, "tempo")
                 linhas.append("pausar")
             linhas.append("parar")
-        if self.tocador and not self.midia:
-            linhas = ["abrindo", "cancelar"]
-        if linhas and linhas != self.transmissao.linhas:
-            self.transmissao.montar(linhas)
+        self._mostrar_lista(self.transmissao, linhas)
+
+    def _mostrar_lista(self, lista, linhas):
+        if linhas and linhas != lista.linhas:
+            lista.montar(linhas)
         aparece = bool(linhas)
-        if aparece == self.transmissao.IsShown():
+        if aparece == lista.IsShown():
             return
         if not aparece:
-            if self.transmissao.HasFocus():
+            if lista.HasFocus():
                 self.arvore.SetFocus()
-            self.transmissao.montar([])
-        self.rotulo_transmissao.Show(aparece)
-        self.transmissao.Show(aparece)
+            lista.montar([])
+        lista.GetPrevSibling().Show(aparece)
+        lista.Show(aparece)
         self.arvore.GetParent().Layout()
         self.arvore.GetParent().Refresh()
+
+    # ---- modificador de voz
+    def cmd_modificador(self):
+        if not self.vozes:
+            try:
+                self.vozes = vozes()
+            except ErroVoz as erro:
+                self.problema("Não consegui abrir o modificador de voz: %s" % erro)
+                return
+        self._mostrar_voz(True)
+        self.lista_voz.SetFocus()
+
+    def _mostrar_voz(self, abrir=False):
+        self._mostrar_lista(self.lista_voz, ["voz", "ouvir", "fechar"] if abrir or self.lista_voz.IsShown() else [])
+        self.lista_voz.atualizar(tudo=True)
+
+    def voz_texto(self, linha):
+        if linha == "voz":
+            return "Voz: %s, %d de %d. Seta esquerda ou direita troca" % (
+                self.vozes[self.voz], self.voz + 1, len(self.vozes))
+        if linha == "ouvir":
+            return "Ouvir a mim mesmo: %s. Enter muda" % ("ligado" if self.cfg["ouvir_a_mim"] else "desligado")
+        return "Fechar e voltar à voz normal. Enter"
+
+    def voz_ajustar(self, linha, sentido, com_control):
+        if linha == "voz":
+            self.voz = (self.voz + sentido) % len(self.vozes)
+            pedida = self.voz
+            self._aplicar_voz()
+            if self.voz == pedida:               # senão já saiu o aviso de que não deu
+                self._responder_lista(self.vozes[self.voz], self.lista_voz)
+        elif linha == "ouvir" and self.cfg["ouvir_a_mim"] != (sentido > 0):
+            self.voz_acionar(linha)
+
+    def voz_acionar(self, linha):
+        if linha == "voz":
+            self.fala.dizer(self.vozes[self.voz], True)
+        elif linha == "ouvir":
+            self.executar("ouvir_me")
+            self.lista_voz.atualizar(tudo=True)
+        elif linha == "fechar":
+            self.voz = 0
+            self._mostrar_lista(self.lista_voz, [])
+            self._aplicar_voz()
+            self.opcao("Modificador fechado, voz normal")
 
     def _texto_microfone(self):
         return {True: "aberto", False: "fechado"}.get(
@@ -1538,15 +1609,11 @@ class Principal(wx.Frame):
 
     def transmissao_texto(self, linha):
         m = self.midia
-        if linha == "abrindo":
-            return "Abrindo: %s" % self.tocador.titulo
-        if linha == "cancelar":
-            return "Cancelar. Enter"
         if linha == "titulo":
             return "Transmitindo: %s" % m["titulo"]
         if linha == "tempo":
             return ("Tempo: %s de %s. Seta esquerda ou direita volta ou avança 10 segundos, com Control 1 minuto"
-                    % (youtube.tempo(m["posicao"] // 1000), youtube.tempo(m["duracao"] // 1000)))
+                    % (tempo(m["posicao"] // 1000), tempo(m["duracao"] // 1000)))
         if linha == "volume":
             return ("Volume na sala: %d por cento, e 100 é o som original. Seta esquerda diminui, seta direita aumenta"
                     % self.midia_volume.Value)
@@ -1565,9 +1632,9 @@ class Principal(wx.Frame):
                 "pausar": "Continuar. Enter" if m["pausado"] else "Pausar. Enter",
                 "parar": "Parar a transmissão. Enter"}[linha]
 
-    def _responder_lista(self, texto):
+    def _responder_lista(self, texto, lista=None):
         """Atualiza a linha e fala só o valor novo, no lugar da linha inteira."""
-        self.transmissao.atualizar(tudo=True)
+        (lista or self.transmissao).atualizar(tudo=True)
         wx.CallLater(60, self.fala.dizer, texto, True)
 
     def transmissao_ajustar(self, linha, sentido, com_control):
@@ -1579,7 +1646,7 @@ class Principal(wx.Frame):
             m["posicao"] = max(0, min(m["duracao"] - 1000, m["posicao"] + passo))
             self._ir_para(m["posicao"])
             self._mostrar_midia()
-            self._responder_lista(youtube.tempo(m["posicao"] // 1000))
+            self._responder_lista(tempo(m["posicao"] // 1000))
         elif linha == "volume":
             self.midia_volume.Value = max(0, min(100, self.midia_volume.Value + 5 * sentido))
             self.mudar_volume_midia()
@@ -1597,10 +1664,7 @@ class Principal(wx.Frame):
             self._responder_lista(self.programas[self.programa_escolhido][1])
 
     def transmissao_acionar(self, linha):
-        if linha == "cancelar":
-            self.cmd_parar_transmissao()
-            return
-        if not linha or not self.midia and linha != "abrindo":
+        if not linha or not self.midia:
             return
         if linha == "parar":
             self.parar_midia()
@@ -1630,7 +1694,7 @@ class Principal(wx.Frame):
         self.programas = captura.programas_abertos()
         self.programa_escolhido = next((n for n, (p, _) in enumerate(self.programas) if p == antes), 0)
 
-    # ---- áudio do computador e YouTube
+    # ---- áudio do computador
     def _em_fundo(self, funcao, ao_terminar):
         """Roda algo demorado sem travar a janela e devolve (resultado, erro)."""
         def rodar():
@@ -1690,167 +1754,17 @@ class Principal(wx.Frame):
     def transmitir_programa(self, pid, nome, microfone=None):
         self._transmitir_fonte(lambda: captura.FontePrograma(pid), nome, microfone, pid)
 
-    def cmd_youtube(self):
-        if not self.pode_transmitir():
-            return
-        if not tocador.disponivel():
-            D.avisar(self, "Falta o WebView2 da Microsoft neste Windows, e o tocador do YouTube precisa dele. "
-                     "Procure por WebView2 Runtime no site da Microsoft e instale.", "YouTube")
-            return
-        with D.DialogoYoutube(self, self.fala.dizer, self.ultima_busca, self.cfg["busca_tipo"]) as d:
-            escolheu = d.ShowModal() == wx.ID_OK
-            d.cancelar()
-            self.ultima_busca, item = d.busca.Value, d.item
-            self.cfg["busca_tipo"] = d.qual_tipo()
-        if escolheu and item:
-            self._tocar_no_tocador(item)
-
-    # ---- tocador do YouTube
-    def _tocar_no_tocador(self, item):
-        video = tocador.VIDEO.search(item["endereco"])
-        if not video:
-            self.problema("Este resultado não é um vídeo. Escolha outro")
-            return
-        if not self.pode_transmitir():
-            return
-        self.parar_midia(avisar=False)
-        if any(j.tocador for j in self.grupo.janelas):      # os dois sons sairiam misturados
-            self.problema("O tocador do YouTube já está em uso em outra janela do cliente. Pare lá primeiro")
-            return
-        try:
-            self.tocador = tocador.Tocador(video.group(1), self, lambda: wx.CallAfter(self._tocador_fechado))
-        except Exception:
-            logging.exception("Não consegui abrir o tocador do YouTube")
-            self.problema("Não consegui abrir o tocador do YouTube")
-            return
-        self.tocador.titulo, self.tocador.espera, self.tocador.avisou = item["titulo"], 0, False
-        self._mostrar_transmissao()
-        self.opcao("Abrindo %s" % item["titulo"])
-
-    def _tocador_fechado(self):
-        if self.midia and self.midia["tipo"] == "tocador":
-            self.parar_midia()
-        elif self.tocador:
-            self.tocador.fechar()
-            self.tocador = None
-            self._mostrar_transmissao()
-
-    def _acompanhar_tocador(self):
-        t = self.tocador
-        if not t:
-            return
-        e = t.estado
-        if e["erro"] and e["erro"] not in tocador.SEM_SAIDA:
-            t.ir_ao_site()
-            t.espera = 0
-            self.fala.dizer("Abrindo na página do YouTube")
-            return
-        if e["erro"]:
-            texto = tocador.ERROS.get(int(e["erro"]), "O tocador do YouTube deu o erro %d" % e["erro"])
-            logging.error("Tocador do YouTube, erro %d: %s", e["erro"], t.titulo)
-            self._tocador_fechado()
-            self.problema(texto)
-            return
-        if not self.midia:
-            self._comecar_tocador(t, e)
-            return
-        self.midia["posicao"], self.midia["duracao"] = int(e["tempo"] * 1000), int(e["duracao"] * 1000)
-        pausado = e["estado"] == t.PAUSADO
-        if e["estado"] == t.FIM and e["duracao"]:
-            if self.cfg["midia_repetir"]:
-                t.mandar("ir", 0)
-                t.mandar("tocar")
-            else:
-                self.parar_midia()
-            return
-        if e["estado"] in (t.TOCANDO, t.PAUSADO) and pausado != self.midia["pausado"]:
-            self.midia["espera_pausa"] = self.midia.get("espera_pausa", 0) + 1
-            if self.midia["espera_pausa"] > 2:      # a pessoa pausou na própria janela do tocador
-                self._marcar_pausa(pausado)
-        else:
-            self.midia["espera_pausa"] = 0
-        self._mostrar_midia()
-
-    def _comecar_tocador(self, t, e):
-        """Espera o vídeo começar de verdade para então capturar e transmitir."""
-        t.espera += 1
-        pid = tocador.processo_do_tocador() if e["estado"] == t.TOCANDO else 0
-        if not pid:
-            if not t.no_site and t.espera >= 12:       # o tocador incorporado não reagiu
-                t.ir_ao_site()
-                t.espera = 0
-            elif not t.avisou and (t.recado or t.espera >= 20):
-                t.avisou = True
-                logging.error("O YouTube não tocou %s: %s", t.video, t.recado or "sem resposta")
-                wx.CallAfter(self._youtube_pediu, t)
-            return
-        if self.preparando:
-            return
-        self.preparando = True
-
-        def pronta(fonte, erro):
-            self.preparando = False
-            if self.tocador is not t:          # a pessoa parou enquanto a captura abria
-                if fonte:
-                    fonte.fechar()
-                return
-            if erro:
-                self._tocador_fechado()
-                self.problema("Não consegui capturar o som: " + erro)
-                return
-            vivo = captura.AoVivo(fonte)
-            vivo.ganho = t.ganho
-            self.tocador = None                # iniciar_midia fecha o que estava aberto
-            if self.iniciar_midia("tocador", vivo.endereco, t.titulo):
-                self.tocador, self.ao_vivo = t, vivo
-            else:
-                vivo.fechar()
-                t.fechar()
-                self._mostrar_transmissao()
-        self._em_fundo(lambda: captura.FontePrograma(pid), pronta)
-
-    def _youtube_pediu(self, t):
-        """O YouTube quer uma resposta da pessoa. Quando ela responder, a música começa sozinha."""
-        if self.tocador is not t:
-            return
-        self.trazer()
-        recado = " ".join(t.recado.split("\n")[0].split()).rstrip(".")
-        with wx.MessageDialog(self, "O YouTube não começou esta música%s.\n\nPosso te levar à janela do tocador, "
-                              "aqui no programa, para você ver o que ele pede. Depois que você responder, a música "
-                              "começa sozinha." % (" e respondeu: " + recado if recado else ""),
-                              "YouTube", wx.OK | wx.CANCEL | wx.ICON_INFORMATION) as d:
-            d.SetOKCancelLabels("&Ir para o tocador", "&Cancelar")
-            resposta = d.ShowModal()
-        if self.tocador is not t:
-            return
-        if resposta == wx.ID_OK:
-            t.ir_para()
-        else:
-            self._tocador_fechado()
-
-    def cmd_ir_tocador(self):
-        if self.tocador:
-            self.tocador.ir_para()
-        else:
-            self.problema("O tocador do YouTube não está aberto")
-
     def _ir_para(self, posicao):
-        if self.tocador:
-            self.tocador.mandar("ir", posicao / 1000)
-        else:
-            self.n.atualizar_transmissao(self.midia_volume.Value, self.midia["pausado"], posicao)
+        self.n.atualizar_transmissao(self.midia_volume.Value, self.midia["pausado"], posicao)
 
     def cmd_parar_transmissao(self):
         if self.midia:
             self.parar_midia()
-        elif self.tocador:
-            self._tocador_fechado()
-            self.opcao("Tocador do YouTube fechado")
         else:
             self.problema("Nada está sendo transmitido")
 
     def cmd_ir_transmissao(self):
-        if self.midia or self.tocador:
+        if self.midia:
             self.transmissao.SetFocus()
         else:
             self.problema("Nada está sendo transmitido")
@@ -2119,10 +2033,12 @@ class Principal(wx.Frame):
             T._SetSoundInputGainLevel(self.n._tt, para_volume(controle.Value))
         else:
             T._SetVoiceActivationLevel(self.n._tt, controle.Value)
+        if self.n.modificador:
+            self._aplicar_voz()
 
     def _mostrar_nivel(self):
         """O nível de ativação só aparece com a ativação por voz ligada, como no original."""
-        ligada = self.n.tem(F.CLIENT_SNDINPUT_VOICEACTIVATED)
+        ligada = self.n.por_voz
         self.rotulo_nivel.Show(ligada)
         self.nivel.Show(ligada)
         self.Layout()
@@ -2320,7 +2236,7 @@ class Principal(wx.Frame):
         if self.mic_tx is False:
             self.mic_tx = None       # a pessoa pediu o microfone por voz de volta
         self._aplicar_voz()
-        if ligar != self.n.tem(F.CLIENT_SNDINPUT_VOICEACTIVATED):
+        if ligar and not self.n.por_voz:
             self.cfg["ativacao_voz"] = not ligar
             self.problema("Não consegui mudar a ativação por voz")
             return
@@ -2750,14 +2666,8 @@ class Principal(wx.Frame):
             self.problema("O áudio do computador é ao vivo, não dá para pausar. Você pode parar a transmissão")
             return
         pausado = not self.midia["pausado"]
-        if self.tocador:
-            self.tocador.mandar("pausar" if pausado else "tocar")
-        else:
-            self.n.atualizar_transmissao(self.midia_volume.Value, pausado)
-        self._marcar_pausa(pausado)
-
-    def _marcar_pausa(self, pausado):
-        self.midia["pausado"], self.midia["espera_pausa"] = pausado, 0
+        self.n.atualizar_transmissao(self.midia_volume.Value, pausado)
+        self.midia["pausado"] = pausado
         self.status_modo = self.status_modo & ~(TX_MIDIA | MIDIA_PAUSADA) | (MIDIA_PAUSADA if pausado else TX_MIDIA)
         self.enviar_status()
         self._mostrar_midia()
@@ -2975,7 +2885,7 @@ class Principal(wx.Frame):
     def _oferecer_reinicio(self, pedida=False):
         """Pergunta uma vez só, e nunca no meio de uma fala, transmissão ou janela aberta."""
         if not pedida and (self.grupo.pronta == self.cfg.get("_oferecida") or self.midia or self.gravando or
-                           self.tocador or self.ptt_ligado or not self.IsEnabled() or
+                           self.ptt_ligado or not self.IsEnabled() or
                            not self.IsActive()):
             return
         self.cfg["_oferecida"] = self.grupo.pronta
@@ -3007,14 +2917,10 @@ class Principal(wx.Frame):
         except OSError as erro:
             D.avisar(self, "Não consegui salvar as configurações: %s" % erro)
         self.n.closeTeamTalk()
-        if self.tocador:
-            self.tocador.fechar()
-            self.tocador = None
         self.grupo.janelas.remove(self)
         for j in self.grupo.janelas:
             j._titulo()
         if not self.grupo.janelas:
-            youtube.limpar_cache()
             if forum.conta.aberta():         # encerra o acesso no Clube AGB, sem segurar a saída por muito tempo
                 sair = threading.Thread(target=forum.conta.encerrar, daemon=True)
                 sair.start()

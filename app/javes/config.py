@@ -100,7 +100,6 @@ PADRAO = {
     "midia_arquivo": "",
     "midia_volume": 100,          # para a sala; 100 é o som original
     "midia_repetir": False,
-    "busca_tipo": "musica",       # "musica", "playlist" ou "canal"
     "clube_email": "",
     "clube_senha": "",            # só se a pessoa quiser continuar conectada; vai protegida pelo Windows
     "gravar_pasta": "",
