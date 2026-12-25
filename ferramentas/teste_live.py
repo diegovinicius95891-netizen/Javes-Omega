@@ -2,8 +2,10 @@
 
     teste_live.py [real]
 """
+import ctypes
 import os
 import re
+import struct
 import sys
 import tempfile
 import time
@@ -246,18 +248,51 @@ if "real" in sys.argv:
         print("voz online:", os.path.getsize(g.arquivo), g.erro)
         ok("voz online em %+d%%" % velocidade, g.pronta and not g.erro and os.path.getsize(g.arquivo) > 5000)
     try:
+        # o servidor de testes não tem placa de som, então ela fala para um arquivo WAV
+        def guid(texto):
+            g = ctypes.create_string_buffer(16)
+            ctypes.WinDLL("ole32").CLSIDFromString("{%s}" % texto, g)
+            return g
+
+        def chamar(objeto, n, tipos, *valores):
+            tabela = ctypes.cast(objeto, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p)))[0]
+            r = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, *tipos)(tabela[n])(objeto, *valores)
+            if r < 0:
+                raise OSError("0x%08X" % (r & 0xFFFFFFFF))
+
+        def falar(texto, velocidade, parar=False):
+            wav = os.path.join(tempfile.gettempdir(), "voz.wav")
+            saida = ctypes.c_void_p()
+            P = ctypes.c_void_p
+            if ctypes.WinDLL("ole32").CoCreateInstance(guid("715D9C59-4442-11D2-9605-00C04F8EE628"), None, 23,
+                                                       guid("12E3CCA9-7518-44C5-A5E7-BA5A79CB929E"), ctypes.byref(saida)) < 0:
+                raise OSError("sem SpStream")
+            formato = ctypes.create_string_buffer(struct.pack("<HHIIHHH", 1, 1, 22050, 44100, 2, 16, 0))
+            chamar(saida, 17, [ctypes.c_wchar_p, ctypes.c_int, P, P, ctypes.c_uint64], wav, 3,
+                   guid("C31ADBAE-527F-4FF5-A230-F62BB61FF70C"), formato, 0)
+            chamar(v._voz, 13, [P, ctypes.c_int], saida, 1)
+            v.falar(texto, 100, velocidade)
+            comecou = v.falando()
+            if parar:
+                v.pausar(True)
+                v.pausar(False)
+                v.parar()
+            fim = time.time() + 20
+            while v.falando() and time.time() < fim:
+                time.sleep(0.02)
+            chamar(saida, 18, [])
+            return comecou, v.falando(), os.path.getsize(wav)
+
         v = Real()
-        t0 = time.time()
-        v.falar("Maria diz: Feliz Natal, pessoal!", 50, 0)
-        comecou = v.falando()
-        v.pausar(True)
-        v.pausar(False)
-        v.parar()
-        print("voz do Windows: falando", comecou, "depois de parar", v.falando(), round(time.time() - t0, 2))
-        ok("voz do Windows fala e para", comecou and not v.falando())
+        frase = "Maria diz: Feliz Natal, pessoal! " * 4
+        normal, rapida, cortada = falar(frase, 0), falar(frase, 100), falar(frase * 30, 0, True)
+        print("voz do Windows:", normal, rapida, cortada)
+        ok("voz do Windows fala, e a velocidade muda", normal[0] and not normal[1] and normal[2] > 100000 > 0 and rapida[2] < normal[2] * 0.7)
+        ok("voz do Windows para quando mandam", not cortada[1] and cortada[2] < normal[2] * 20)
         v.fechar()
     except OSError as e:
-        print("voz do Windows não testada:", e)     # o servidor de testes não tem placa de som
+        print("voz do Windows:", e)
+        ok("voz do Windows", False)
     try:
         live.Chat("jNQXAC9IVRw")
         ok("vídeo comum não tem chat", False)
