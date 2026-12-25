@@ -817,6 +817,21 @@ def tecla_apertada(vk):
 VKS = [4, 5, 6] + [v for v in range(8, 255) if v not in (16, 17, 18)]
 
 
+class DialogoFiltrosLive(Dialogo):
+    def __init__(self, pai, autores, expressoes):
+        super().__init__(pai, "Filtros do Javes Live")
+        self.autores = self.f.texto("&Pessoas que não quero ouvir, uma por linha:", "\n".join(autores), linhas=True)
+        self.expressoes = self.f.texto("Não ler comentários &com estas palavras, uma por linha:", "\n".join(expressoes),
+                                       linhas=True)
+        self.concluir()
+        self.autores.SetFocus()
+
+    def resultado(self):
+        def linhas(campo, tirar=""):
+            return list(dict.fromkeys(filter(None, (li.strip().lstrip(tirar).casefold() for li in campo.Value.splitlines()))))
+        return linhas(self.autores, "@"), linhas(self.expressoes)
+
+
 class DialogoTeclas(Dialogo):
     """Grava qualquer combinação, inclusive só Ctrl direito, lendo o teclado direto do Windows."""
 
@@ -1451,7 +1466,7 @@ class DialogoEscreverForum(DialogoEnvio):
 
 
 class ListaTransmissao(wx.ListBox):
-    """A lista da transmissão e a do modificador de voz. Setas para cima e para baixo andam nos itens;
+    """A lista da transmissão, a do modificador de voz e a do Javes Live. Setas para cima e para baixo andam nos itens;
     para a esquerda e a direita mudam o valor; Enter aciona. Control com seta para cima
     ou para baixo muda o volume na sala de qualquer linha, e com Shift junto, o volume para mim."""
 

@@ -100,6 +100,12 @@ PADRAO = {
     "midia_arquivo": "",
     "midia_volume": 100,          # para a sala; 100 é o som original
     "midia_repetir": False,
+    "live_ultima": "",            # Javes Live: o código da última live
+    "live_voz": "pt-BR-AntonioNeural",
+    "live_volume": 100,
+    "live_velocidade": 0,         # em por cento, de -50 a 100
+    "live_autores": [],           # bloqueados, em minúsculas e sem @
+    "live_expressoes": [],        # bloqueadas, em minúsculas
     "pc_por_microfone": True,     # o áudio do computador sai junto com a voz, e não na mídia
     "clube_email": "",
     "clube_senha": "",            # só se a pessoa quiser continuar conectada; vai protegida pelo Windows

@@ -41,6 +41,17 @@ Fechar volta à voz normal e tira a lista. O programa sempre abre com a voz norm
 Funciona com a tecla de falar e com a ativação por voz. O ganho do microfone, a redução de ruído e o ganho automático continuam valendo. O cancelamento de eco não vale para a voz mudada.
 Para abrir com uma tecla, escolha uma em Preferências, guia Atalhos.
 
+JAVES LIVE
+Lê em voz alta os comentários novos de uma live do YouTube. No Alt Y, Javes Live, Conectar: cole o link da live ou o código de 11 letras. Só entram comentários feitos depois que você conectou.
+Aparece uma lista antes das guias, com o estado, o último comentário lido, pausar, pular, limpar a fila, voz, volume, velocidade, filtros, ver os comentários, trocar de live e desconectar. Enter aciona, e seta para a esquerda ou a direita muda a voz, o volume e a velocidade.
+Pausar, pular, limpar, falar o estado e desconectar também ficam no menu, e podem ter uma tecla em Preferências, guia Atalhos.
+A fila guarda os 30 comentários mais novos, e cada um vale por 30 segundos. Em live muito movimentada, os que passam disso não são lidos. Com a leitura em pausa a contagem continua.
+Nos filtros, escreva uma pessoa por linha, com ou sem o @, e uma palavra ou frase por linha. Eles valem na hora, até para o que já está na fila.
+Emojis não são lidos, e links viram a palavra link. Em Ver os comentários, tudo aparece como a pessoa escreveu.
+As vozes Antonio, Francisca e Thalita são da Microsoft e precisam de internet: o nome e o texto do comentário são enviados para lá. Se falharem, o programa lê com a voz do Windows, que funciona sem enviar nada e também pode ser escolhida na lista.
+Só você ouve a leitura. A sala não ouve, nem com o áudio do computador ligado, porque ele deixa de fora o som deste programa. A voz do Windows sai no dispositivo de som padrão do Windows, e as online, no que você escolheu no programa.
+Se a internet cair, ele tenta de novo sozinho. Os comentários não são guardados no computador. O YouTube pode mudar o chat a qualquer momento, e aí o Javes Live para até uma atualização.
+
 SENHA DAS SALAS PARA MODERADORES
 Se a tua conta pode mudar os canais, ou se você é operador da sala, a senha já vem preenchida: Enter na sala e Enter de novo. Quem manda a senha é o servidor, e só para quem tem esse direito. Ela não fica guardada no computador.
 
@@ -128,7 +139,7 @@ CRÉDITOS
 O arquivo Placasom.exe, que captura o som de um programa, vem da Mini Mesa de Som, de Vinicius Siqueira, com licença MIT.
 A biblioteca nvdaControllerClient64.dll é da NV Access, com licença LGPL 2.1.
 O 7za.exe é o 7-Zip, de Igor Pavlov, com licença LGPL.
-O programa usa Python e wxPython. As licenças estão na pasta lib.
+O programa usa Python, wxPython e, na voz online do Javes Live, o edge-tts com o aiohttp. As licenças estão na pasta lib.
 
 LICENÇA
 O programa usa o SDK do TeamTalk, da BearWare.dk, e os sons do TeamTalk. Sem licença, o SDK funciona por 30 dias, só para teste. O SDK e os sons não podem ser distribuídos junto com o programa sem licença da BearWare.dk: contact@bearware.dk.

@@ -1,3 +1,10 @@
+JAVES_ÔMEGA 1.9.0
+
+JAVES LIVE
+O programa agora lê em voz alta os comentários de uma live do YouTube. No Alt Y, Javes Live, Conectar, cole o link da live.
+Dá para pausar, pular, limpar a fila, trocar a voz, o volume e a velocidade, e bloquear pessoas e palavras.
+Nesta atualização o download é maior, porque a pasta lib também é trocada.
+
 JAVES_ÔMEGA 1.8.0
 
 ÁUDIO DO COMPUTADOR PELO MICROFONE

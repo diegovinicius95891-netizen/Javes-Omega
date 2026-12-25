@@ -453,3 +453,36 @@ class Nucleo(T.TeamTalk):
     def atualizar_transmissao(self, volume, pausado, posicao=IGNORAR):
         return bool(T._UpdateStreamingMediaFileToChannel(
             self._tt, byref(self._reproducao(volume, pausado, posicao)), byref(T.VideoCodec())))
+
+
+class Tocador:
+    """Toca um MP3 por vez só para mim, no dispositivo e no volume principal escolhidos no programa."""
+    BYTES_POR_SEGUNDO = 6000                     # a voz online vem a 48 mil bits por segundo
+
+    def __init__(self, nucleo):
+        self.n, self.numero, self._ate = nucleo, 0, 0.0
+
+    def tocar(self, arquivo, volume):
+        self.parar()
+        self.numero = max(0, self.n.initLocalPlayback(arquivo, self.n._reproducao(volume, False, IGNORAR)))
+        # se o SDK não avisar o fim, a fila de quem chama não fica presa
+        self._ate = time.monotonic() + os.path.getsize(arquivo) / self.BYTES_POR_SEGUNDO + 5
+        return bool(self.numero)
+
+    def pausar(self, sim, volume):
+        if self.numero:
+            self.n.updateLocalPlayback(self.numero, self.n._reproducao(volume, sim, IGNORAR))
+            self._ate = time.monotonic() + 60
+
+    def parar(self):
+        if self.numero:
+            self.n.stopLocalPlayback(self.numero)
+        self.numero = 0
+
+    def tocando(self):
+        return bool(self.numero) and time.monotonic() < self._ate
+
+    def mudou(self, situacao):
+        M = T.MediaFileStatus
+        if situacao in (M.MFS_FINISHED, M.MFS_ERROR, M.MFS_ABORTED):
+            self.numero = 0

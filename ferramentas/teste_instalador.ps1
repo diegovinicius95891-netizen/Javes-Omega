@@ -4,7 +4,7 @@ $pasta = "$env:RUNNER_TEMP\javes"
 $exe = (Get-ChildItem *-instalador.exe)[0].FullName
 Start-Process $exe -ArgumentList "/S", "/PORTATIL", "/D=$pasta" -Wait
 foreach ($f in "Javes_Omega.exe", "programa\Javes_Omega.pyw", "lib\numero.txt", "portatil.txt") { if (-not (Test-Path "$pasta\$f")) { throw "Faltou $f" } }
-& "$pasta\lib\python.exe" -X utf8 -c "import wx, wx.adv, ssl, sys; print(wx.version(), sys.version)"
+& "$pasta\lib\python.exe" -X utf8 -c "import wx, wx.adv, ssl, sys, edge_tts; print(wx.version(), sys.version)"
 if ($LASTEXITCODE) { throw "A lib não funciona" }
 Start-Process "$pasta\Javes_Omega.exe"
 Start-Sleep 15

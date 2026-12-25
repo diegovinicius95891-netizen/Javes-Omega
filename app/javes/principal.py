@@ -15,12 +15,12 @@ from datetime import datetime
 
 import wx
 
-from . import NOME, VERSAO, admin, atualizador, captura, dialogos as D, forum, historico, pastas, ttfile
+from . import NOME, VERSAO, admin, atualizador, captura, dialogos as D, forum, historico, live, pastas, ttfile
 from .config import CATEGORIA_DO_EVENTO, PASTA
 from .fala import Fala
 from .modificador import ErroVoz, vozes
-from .nucleo import (IGNORAR, Nucleo, T, erro_texto, foto, ganho_da_sala, para_volume, partes_de_texto,
-                     tamanho_legivel, tempo)
+from .nucleo import (IGNORAR, Nucleo, T, Tocador, erro_texto, foto, ganho_da_sala, para_volume,
+                     partes_de_texto, tamanho_legivel, tempo)
 from .relogio import Relogio
 
 E, F, S, R = T.ClientEvent, T.ClientFlags, T.StreamType, T.UserRight
@@ -115,6 +115,12 @@ COMANDOS = [
     ("&Servidor", "", "salvar_servidor", "&Salvar configuração", "Ctrl+Shift+S", False),
     ("&Servidor", "", "estatisticas", "&Estatísticas do servidor...", "Shift+F9", False),
     ("Transmitir (&Y)", "", "modificador", "&Modificador de voz", "", False),
+    ("Transmitir (&Y)", "Javes &Live", "live", "&Conectar ou ir para a lista...", "", False),
+    ("Transmitir (&Y)", "Javes &Live", "live_pausar", "&Pausar ou retomar a leitura", "", False),
+    ("Transmitir (&Y)", "Javes &Live", "live_pular", "P&ular o comentário", "", False),
+    ("Transmitir (&Y)", "Javes &Live", "live_limpar", "&Limpar a fila", "", False),
+    ("Transmitir (&Y)", "Javes &Live", "live_estado", "Falar o &estado", "", False),
+    ("Transmitir (&Y)", "Javes &Live", "live_desconectar", "&Desconectar", "", False),
     ("Transmitir (&Y)", "&Áudio do computador", "pc_tudo:1", "&Todos os programas, menos este, com o microfone", "", False),
     ("Transmitir (&Y)", "&Áudio do computador", "pc_tudo:0", "Todos os programas, menos este, &sem o microfone", "", False),
     ("Transmitir (&Y)", "&Áudio do computador", "pc_programa", "Um &programa aberto...", "", False),
@@ -193,6 +199,7 @@ class Principal(wx.Frame):
         self.programas, self.programa_escolhido = [], 0
         self.mic_tx = None               # True aberto, False fechado, None como a pessoa deixou
         self.preparando = False
+        self.live, self.tocador_live = None, Tocador(self.n)      # live.Sessao, enquanto conectado
         self.voz, self.vozes = 0, []     # a voz escolhida no modificador; 0 é a normal, e sempre começa nela
         self.passos = 0
         self.np = None                   # status anterior, enquanto o não perturbe está ativado
@@ -303,6 +310,11 @@ class Principal(wx.Frame):
         self.lista_voz.SetMinSize((-1, 80))
         self.lista_voz.GetPrevSibling().Hide()
         self.lista_voz.Hide()
+        self.lista_live = esq.rotulado("Javes Live:", lambda: D.ListaTransmissao(
+            p, self.live_texto, self.live_ajustar, self.live_acionar))
+        self.lista_live.SetMinSize((-1, 110))
+        self.lista_live.GetPrevSibling().Hide()
+        self.lista_live.Hide()
         self.transmissao = esq.rotulado("Transmissão:", lambda: D.ListaTransmissao(
             p, self.transmissao_texto, self.transmissao_ajustar, self.transmissao_acionar))
         self.transmissao.SetMinSize((-1, 130))
@@ -663,6 +675,8 @@ class Principal(wx.Frame):
         for j in list(self.privadas.values()):
             j.liberar()
         self._verificar_ptt()
+        if self.live:
+            self.live.passo()
         if self.n.modificador and self.n.modificador.erro():
             logging.error("O microfone parou no modificador de voz: 0x%08X", self.n.modificador.erro() & 0xFFFFFFFF)
             self.n.fechar_modificador()
@@ -686,6 +700,8 @@ class Principal(wx.Frame):
         if self.grupo.pronta and self.na_frente() and self.passos % 15 == 0:
             self._oferecer_reinicio()
         self._volume_proprio()
+        if self.live:
+            self.lista_live.atualizar()
         if self.reconectar_em:
             self.reconectar_em -= 1
             if not self.reconectar_em:
@@ -854,6 +870,8 @@ class Principal(wx.Frame):
         elif e == E.CLIENTEVENT_SOUNDDEVICE_UNPLUGGED:
             self.registrar("Dispositivo de som desconectado: %s" % m.sounddevice.szDeviceName)
             self._som_mudou(True)
+        elif e == E.CLIENTEVENT_LOCAL_MEDIAFILE and m.nSource == self.tocador_live.numero:
+            self.tocador_live.mudou(m.mediafileinfo.nStatus)
         elif e == E.CLIENTEVENT_AUDIOINPUT and self.n.modificador and m.audioinputprogress.uQueueMSec > 400:
             self.n.modificador.pular(m.audioinputprogress.uQueueMSec - 60)
 
@@ -1615,6 +1633,138 @@ class Principal(wx.Frame):
             self._mostrar_lista(self.lista_voz, [])
             self._aplicar_voz()
             self.opcao("Modificador fechado, voz normal")
+
+    # ---- Javes Live
+    def cmd_live(self):
+        if not self.live:
+            self._pedir_live()
+        if self.live:
+            self.lista_live.SetFocus()
+
+    def _pedir_live(self):
+        antiga = self.cfg["live_ultima"]
+        while True:
+            texto = D.pedir_texto(self, "Link ou código da live do YouTube:", "Javes Live", antiga)
+            if texto is None:
+                return
+            video = live.achar_id(texto)
+            if video:
+                break
+            D.avisar(self, "Não achei o código da live nesse texto. Cole o link da live, ou o código de 11 letras.")
+            antiga = texto
+        self._fechar_live()
+        self.cfg["live_ultima"] = video
+        try:
+            nova = live.Sessao(video, self.cfg, self.tocador_live, lambda texto, falhou: (self.problema if falhou else self.opcao)(texto),
+                               lambda: self._fechar_live())
+        except OSError as erro:
+            self.problema("Não consegui abrir o Javes Live: %s" % erro)
+            return
+        self.live = nova
+        self._mostrar_lista(self.lista_live, ["estado", "ultimo", "pausar", "pular", "limpar", "voz", "volume", "velocidade",
+                                              "filtros", "comentarios", "trocar", "desconectar"])
+        self.fala.dizer("Conectando")
+
+    def _fechar_live(self):
+        if self.live:
+            self.live.fechar()
+            self.live = None
+            self._mostrar_lista(self.lista_live, [])
+
+    def _com_live(self):
+        if not self.live:
+            self.problema("O Javes Live está desconectado")
+        return self.live
+
+    def cmd_live_pausar(self):
+        s = self._com_live()
+        if s:
+            s.pausar(not s.pausada)
+            self._responder_lista("Leitura em pausa" if s.pausada else "Lendo", self.lista_live)
+
+    def cmd_live_pular(self):
+        s = self._com_live()
+        if s:
+            self._responder_lista("Pulado" if s.pular() else "Nada sendo lido", self.lista_live)
+
+    def cmd_live_limpar(self):
+        s = self._com_live()
+        if s:
+            n = s.limpar()
+            self._responder_lista("%d comentário%s fora da fila" % (n, "" if n == 1 else "s") if n else
+                                  "A fila já estava vazia", self.lista_live)
+
+    def cmd_live_estado(self):
+        s = self._com_live()
+        if s:
+            self.fala.dizer("Javes Live " + s.descricao(), True)
+
+    def cmd_live_desconectar(self):
+        if self._com_live():
+            self._fechar_live()
+            self.opcao("Javes Live desconectado")
+
+    def live_texto(self, linha):
+        s, c = self.live, self.cfg
+        if linha == "estado":
+            return "Estado: " + s.descricao()
+        if linha == "ultimo":
+            return "Último lido: " + ("%s: %s" % (s.ultimo.autor, s.ultimo.texto) if s.ultimo else "nenhum ainda")
+        if linha == "voz":
+            return "Voz: %s. Seta esquerda ou direita troca" % dict(live.VOZES).get(c["live_voz"], "")
+        if linha == "volume":
+            return "Volume: %d por cento. Seta esquerda diminui, seta direita aumenta" % c["live_volume"]
+        if linha == "velocidade":
+            return "Velocidade: %s. Seta esquerda diminui, seta direita aumenta" % self._velocidade_live()
+        return {"pausar": "Retomar a leitura. Enter" if s.pausada else "Pausar a leitura. Enter",
+                "pular": "Pular o comentário. Enter", "limpar": "Limpar a fila. Enter",
+                "filtros": "Filtros de pessoas e palavras. Enter",
+                "comentarios": "Ver os comentários desta live. Enter",
+                "trocar": "Trocar de live. Enter", "desconectar": "Desconectar. Enter"}[linha]
+
+    def _velocidade_live(self):
+        v = self.cfg["live_velocidade"]
+        return "normal" if not v else "%d por cento mais %s" % (abs(v), "rápida" if v > 0 else "lenta")
+
+    def live_ajustar(self, linha, sentido, com_control):
+        s, c = self.live, self.cfg
+        if not s:
+            return
+        if linha in ("volume", "volume_eu"):
+            c["live_volume"] = max(0, min(100, c["live_volume"] + 5 * sentido))
+            s.mudou_volume()
+            self._responder_lista("%d por cento" % c["live_volume"], self.lista_live)
+        elif linha == "voz":
+            ids = [i for i, _ in live.VOZES]
+            c["live_voz"] = ids[((ids.index(c["live_voz"]) if c["live_voz"] in ids else 0) + sentido) % len(ids)]
+            self._responder_lista(dict(live.VOZES)[c["live_voz"]], self.lista_live)
+        elif linha == "velocidade":
+            c["live_velocidade"] = max(-50, min(100, c["live_velocidade"] + 10 * sentido))
+            self._responder_lista(self._velocidade_live(), self.lista_live)
+
+    def live_acionar(self, linha):
+        s = self.live
+        if not s or not linha:
+            return
+        if linha in ("pausar", "pular", "limpar", "desconectar"):
+            self.executar("live_" + linha)
+        elif linha == "trocar":
+            self._pedir_live()
+            if self.live:
+                self.lista_live.SetFocus()
+        elif linha == "comentarios":
+            if s.recebidos:
+                self._informar("Comentários da live, do mais novo para o mais antigo", "\n".join(reversed(s.recebidos)))
+            else:
+                self.problema("Nenhum comentário chegou ainda")
+        elif linha == "filtros":
+            with D.DialogoFiltrosLive(self, self.cfg["live_autores"], self.cfg["live_expressoes"]) as d:
+                if d.ShowModal() == wx.ID_OK:
+                    self.cfg["live_autores"], self.cfg["live_expressoes"] = d.resultado()
+                    self.cfg.salvar()
+        else:
+            self.lista_live.atualizar(tudo=True)
+            self.fala.dizer(self.live_texto(linha).split(". Seta")[0], True)
 
     def _texto_microfone(self):
         return {True: "aberto", False: "fechado"}.get(
@@ -2988,6 +3138,9 @@ class Principal(wx.Frame):
         """Fecha esta janela. A última também encerra o que é do programa todo."""
         self.rapido.Stop()
         self.lento.Stop()
+        if self.live:
+            self.live.fechar()
+            self.live = None
         self.desconectar(silencio=True)
         try:
             self.cfg.salvar()
