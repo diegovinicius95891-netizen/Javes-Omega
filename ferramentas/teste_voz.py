@@ -113,6 +113,9 @@ def escuta(nome):
     andar(0.5)
     chegou[0] = 0
     andar(1)
+    if not chegou[0]:            # uma vez em 500 trocas de canal o SDK leva até 2 segundos para começar
+        print(nome, "demorou para começar")
+        andar(3)
     print(nome, "chegaram", chegou[0], "amostras")
     ok(nome, chegou[0] > 4000)
 
