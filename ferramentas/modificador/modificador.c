@@ -1,4 +1,4 @@
-/* Modificador de voz: lê o microfone, muda a voz, junta o som do computador quando ele vai pelo
+/* O microfone do programa: lê o som, tira o ruído, aplica a predefinição, muda a voz, junta o som do computador quando ele vai pelo
    microfone, e entrega ao SDK do TeamTalk no lugar do microfone dele.
 
    Fica fora do Python para o atraso ser pequeno e não depender da janela. Enquanto recebe o som
@@ -10,6 +10,9 @@
    nada: ele não transmite, e recomeça de onde parou. Ao mudar de canal ele também não encerra a
    sessão, e a velha estragaria o som do canal novo; por isso o canal é conferido a cada bloco.
 
+   A redução de ruído vem de outra DLL, leve ou forte, com a mesma interface. Abrir a forte leva
+   uns 200 ms, então uma linha à parte abre e a do som só troca o ponteiro.
+
    x86_64-w64-mingw32-gcc -O2 -s -shared -static modificador.c -o modificador.dll -lole32 */
 #define COBJMACROS
 #define INITGUID
@@ -18,6 +21,7 @@
 #include <audioclient.h>
 #include <stdint.h>
 #include "vozes.h"
+#include "tratamento.h"
 
 #define SAIDA __declspec(dllexport)
 #define BLOCO 960                            /* 20 ms */
@@ -35,6 +39,33 @@ typedef int32_t (__cdecl *Entregar)(void *, const Bloco *);
 typedef int32_t (__cdecl *QualCanal)(void *);
 
 typedef struct {
+    void *(__cdecl *criar)(void);
+    int (__cdecl *passo)(void *, const float *, float *);
+    void (__cdecl *soltar)(void *);
+    void *estado;
+    int atraso;                              /* em blocos, para não cortar o fim da fala */
+} Redutor;
+
+/* A DLL fica carregada até o programa fechar: a forte é em Rust, e descarregar não é seguro. */
+static Redutor *redutor_abrir(const WCHAR *caminho) {
+    HMODULE d = LoadLibraryW(caminho);
+    Redutor *r = d ? calloc(1, sizeof *r) : NULL;
+    if (!r) return NULL;
+    r->criar = (void *)GetProcAddress(d, "red_criar");
+    r->passo = (void *)GetProcAddress(d, "red_passo");
+    r->soltar = (void *)GetProcAddress(d, "red_soltar");
+    if (!r->criar || !r->passo || !r->soltar || !(r->estado = r->criar())) { free(r); return NULL; }
+    r->atraso = 3;
+    return r;
+}
+static void redutor_fechar(Redutor *r) { if (r) { r->soltar(r->estado); free(r); } }
+static int redutor_passo(Redutor *r, const float *entra, float *sai) {
+    for (int i = 0; i < BLOCO; i += 480) if (!r->passo(r->estado, entra + i, sai + i)) return 0;
+    for (int i = 0; i < BLOCO; i++) if (!(fabsf(sai[i]) < 8)) return 0;          /* pega também o que não é número */
+    return 1;
+}
+
+typedef struct {
     void *tt;
     Entregar entregar;
     QualCanal qual_canal;
@@ -47,13 +78,76 @@ typedef struct {
     float fila[FILA][2], porta;
     unsigned entrou, saiu;
     int tocando;
-    int cauda, silencio;                     /* em blocos */
+    int cauda, segura, silencio;                     /* em blocos */
     Mudador m;
     float junta[BLOCO];
     int tem;
     int taxa, canais;                        /* o formato do canal */
     Filtro corta[2][3];
+    volatile LONG pred;
+    Tratamento t;
+    /* a redução: a linha que abre deixa em "nova", e a do som devolve a que saiu em "velha" */
+    WCHAR quer[MAX_PATH];                    /* vazio é sem redução */
+    CRITICAL_SECTION trava_red;
+    HANDLE linha_red, pedido;
+    Redutor *red;                            /* só da linha do som */
+    Redutor *volatile nova, *volatile velha;
+    volatile LONG tem_nova, pedir_red, estado_red;      /* estado: 0 sem, 1 abrindo, 2 em uso, -1 não abriu, -2 lenta, -3 falhou */
+    LONGLONG gasto, por_segundo;
+    int contados;
+    /* na gravação de teste, o som só é guardado */
+    float *gravado;
+    volatile LONG cabem, gravados;
 } Modificador;
+
+static DWORD WINAPI abrir_reducao(void *p) {
+    Modificador *o = p;
+    HANDLE espera[2] = {o->parar, o->pedido};
+    WCHAR caminho[MAX_PATH];
+    while (WaitForMultipleObjects(2, espera, FALSE, INFINITE) != WAIT_OBJECT_0) {
+        redutor_fechar(InterlockedExchangePointer((void *volatile *)&o->velha, NULL));
+        if (o->tem_nova || !InterlockedExchange(&o->pedir_red, 0)) continue;  /* a do som avisa quando pegar a anterior */
+        EnterCriticalSection(&o->trava_red);
+        lstrcpynW(caminho, o->quer, MAX_PATH);
+        LeaveCriticalSection(&o->trava_red);
+        Redutor *r = caminho[0] ? redutor_abrir(caminho) : NULL;
+        InterlockedExchange(&o->estado_red, !caminho[0] ? 0 : r ? 2 : -1);
+        o->nova = r;
+        InterlockedExchange(&o->tem_nova, 1);
+    }
+    return 0;
+}
+
+/* Tira o ruído de um bloco. Se o computador não dá conta, ou se falha, segue sem ela e avisa pelo estado. */
+static void reduzir(Modificador *o, const float *entra, float *sai) {
+    if (o->tem_nova && !o->velha) {
+        o->velha = o->red;
+        o->red = o->nova;
+        o->nova = NULL;
+        o->gasto = o->contados = 0;
+        InterlockedExchange(&o->tem_nova, 0);
+        SetEvent(o->pedido);
+    }
+    memcpy(sai, entra, BLOCO * sizeof *sai);
+    if (!o->red || PREDEFINICOES[o->pred].musica) return;
+    LARGE_INTEGER a, b;
+    QueryPerformanceCounter(&a);
+    int certo = redutor_passo(o->red, entra, sai);
+    QueryPerformanceCounter(&b);
+    o->gasto += b.QuadPart - a.QuadPart;
+    int lenta = 0;
+    if (++o->contados == 100) {              /* 2 segundos de som; mais de 1,2 trabalhando já é demais */
+        lenta = o->gasto > o->por_segundo * 6 / 5;
+        o->gasto = o->contados = 0;
+    }
+    if (!certo) memcpy(sai, entra, BLOCO * sizeof *sai);
+    if ((!certo || lenta) && !o->velha) {
+        InterlockedExchange(&o->estado_red, certo ? -2 : -3);
+        o->velha = o->red;
+        o->red = NULL;
+        SetEvent(o->pedido);
+    }
+}
 
 /* O SDK recusa o som que não vem na taxa e nos canais do canal da sala. */
 static void converter(Modificador *o, float lados[2][BLOCO], int quantas, int16_t *pcm) {
@@ -91,8 +185,16 @@ static void juntar_pc(Modificador *o, float lados[2][BLOCO]) {
     }
 }
 
-static void entregar(Modificador *o, const float *x) {
-    int voz = o->voz, pc = o->com_pc;
+static void entregar(Modificador *o, const float *cru) {
+    if (o->gravado) {
+        int n = min(BLOCO, o->cabem - o->gravados);
+        if (n > 0) { memcpy(o->gravado + o->gravados, cru, n * sizeof *cru); InterlockedExchangeAdd(&o->gravados, n); }
+        return;
+    }
+    int voz = o->voz, pc = o->com_pc, pred = o->pred;
+    float x[BLOCO];
+    reduzir(o, cru, x);
+    if (pred != o->t.qual) tratamento_zerar(&o->t, pred);
     if (voz != o->m.qual) mudador_zerar(&o->m, voz);
     /* o mesmo cálculo de nível do SDK, já com o ganho do microfone */
     float soma = 0, entra[BLOCO], sai[BLOCO];
@@ -104,15 +206,19 @@ static void entregar(Modificador *o, const float *x) {
         else if (o->silencio) o->silencio--;
     } else o->silencio = 0;
     int fala = o->falar || o->silencio;
-    if (fala) o->cauda = mudador_cauda(voz) / 20;
+    if (fala) {
+        o->cauda = (mudador_cauda(voz) + tratamento_cauda(pred)) / 20;
+        o->segura = o->red ? o->red->atraso : 0;
+    } else if (o->segura) { o->segura--; o->cauda++; }
     /* com a tecla solta, o microfone não entra: a sala só ouve o resto do eco. Com o som do
        computador junto, a transmissão nunca fecha, então a ativação por voz também passa por aqui,
        e o ganho do microfone é dado aqui para não mexer no som do computador */
-    float alvo = fala || (o->por_voz && !pc) ? 1 : 0, ganho = pc ? o->ganho / 1000.0f : 1;
+    float alvo = fala || o->segura || (o->por_voz && !pc) ? 1 : 0, ganho = pc ? o->ganho / 1000.0f : 1;
     for (int i = 0; i < BLOCO; i++) {
         o->porta += LIMITAR(alvo - o->porta, -1 / 240.0f, 1 / 240.0f);
         entra[i] = x[i] * o->porta * ganho;
     }
+    tratamento_passo(&o->t, entra, BLOCO);
     mudador_passo(&o->m, entra, sai, BLOCO);
     if (!fala && o->cauda) o->cauda--;
     if (fala || o->cauda || pc) {
@@ -197,6 +303,15 @@ static DWORD WINAPI rodar(void *p) {
     return 0;
 }
 
+static void preparar_reducao(Modificador *o) {
+    LARGE_INTEGER f;
+    QueryPerformanceFrequency(&f);
+    o->por_segundo = f.QuadPart;
+    InitializeCriticalSection(&o->trava_red);
+    o->pedido = CreateEventW(NULL, FALSE, FALSE, NULL);
+    if (!o->gravado) o->linha_red = CreateThread(NULL, 0, abrir_reducao, o, 0, NULL);
+}
+
 SAIDA int mv_quantas(void) { return QUANTAS; }
 SAIDA const char *mv_nome(int n) { return n >= 0 && n < QUANTAS ? VOZES[n].nome : ""; }
 
@@ -216,10 +331,61 @@ SAIDA Modificador *mv_abrir(void *tt, Entregar funcao, QualCanal qual_canal, int
     mudador_zerar(&o->m, o->voz);
     o->parar = CreateEventW(NULL, TRUE, FALSE, NULL);
     o->pronto = CreateEventW(NULL, TRUE, FALSE, NULL);
+    preparar_reducao(o);
     o->linha = CreateThread(NULL, 0, rodar, o, 0, NULL);
     if (!o->linha) o->erro = E_FAIL; else WaitForSingleObject(o->pronto, 3000);
     return o;
 }
+
+/* Só grava o microfone, sem tocar no TeamTalk. */
+SAIDA Modificador *mv_gravar(const WCHAR *aparelho, int amostras) {
+    Modificador *o = calloc(1, sizeof *o);
+    if (!o || !(o->gravado = calloc(amostras, sizeof *o->gravado))) { free(o); return NULL; }
+    o->cabem = amostras;
+    InitializeCriticalSection(&o->trava);
+    if (aparelho) lstrcpynW(o->aparelho, aparelho, 512);
+    o->parar = CreateEventW(NULL, TRUE, FALSE, NULL);
+    o->pronto = CreateEventW(NULL, TRUE, FALSE, NULL);
+    preparar_reducao(o);
+    o->linha = CreateThread(NULL, 0, rodar, o, 0, NULL);
+    if (!o->linha) o->erro = E_FAIL; else WaitForSingleObject(o->pronto, 3000);
+    return o;
+}
+SAIDA int mv_gravadas(Modificador *o) { return o->gravados; }
+
+/* Passa um som inteiro pela redução e pela predefinição, sem pressa. Devolve 0 se a redução não abriu. */
+SAIDA int mv_tratar(const WCHAR *reducao, int pred, const float *entra, float *sai, int n) {
+    pred = LIMITAR(pred, 0, PREDEFINIDAS - 1);
+    int usa = reducao && reducao[0] && !PREDEFINICOES[pred].musica;
+    Redutor *r = usa ? redutor_abrir(reducao) : NULL;
+    Tratamento *t = malloc(sizeof *t);
+    if (!t) { redutor_fechar(r); return 0; }
+    tratamento_zerar(t, pred);
+    for (int i = 0; i + BLOCO <= n; i += BLOCO) {
+        if (!r || !redutor_passo(r, entra + i, sai + i)) memcpy(sai + i, entra + i, BLOCO * sizeof *sai);
+        tratamento_passo(t, sai + i, BLOCO);
+    }
+    free(t);
+    redutor_fechar(r);
+    return !usa || r;
+}
+SAIDA void mv_copiar(Modificador *o, float *sai, int n) { memcpy(sai, o->gravado, LIMITAR(n, 0, o->gravados) * sizeof *sai); }
+
+SAIDA int mv_predefinidas(void) { return PREDEFINIDAS; }
+SAIDA const char *mv_pred_nome(int n) { return n >= 0 && n < PREDEFINIDAS ? PREDEFINICOES[n].nome : ""; }
+SAIDA const char *mv_pred_conta(int n) { return n >= 0 && n < PREDEFINIDAS ? PREDEFINICOES[n].conta : ""; }
+SAIDA int mv_pred_musica(int n) { return n >= 0 && n < PREDEFINIDAS && PREDEFINICOES[n].musica; }
+SAIDA void mv_pred(Modificador *o, int n) { InterlockedExchange(&o->pred, LIMITAR(n, 0, PREDEFINIDAS - 1)); }
+/* Vazio desliga. Volta logo; o resultado aparece em mv_estado_reducao. */
+SAIDA void mv_reducao(Modificador *o, const WCHAR *caminho) {
+    EnterCriticalSection(&o->trava_red);
+    lstrcpynW(o->quer, caminho, MAX_PATH);
+    LeaveCriticalSection(&o->trava_red);
+    if (caminho[0]) InterlockedExchange(&o->estado_red, 1);
+    InterlockedExchange(&o->pedir_red, 1);
+    SetEvent(o->pedido);
+}
+SAIDA int mv_estado_reducao(Modificador *o) { return o->estado_red; }
 
 SAIDA void mv_voz(Modificador *o, int n) { InterlockedExchange(&o->voz, LIMITAR(n, 0, QUANTAS - 1)); }
 SAIDA void mv_falar(Modificador *o, int liga) { InterlockedExchange(&o->falar, liga); }
@@ -252,9 +418,14 @@ SAIDA void mv_pular(Modificador *o, int blocos) { InterlockedExchange(&o->pular,
 SAIDA void mv_fechar(Modificador *o) {
     SetEvent(o->parar);
     if (o->linha) { WaitForSingleObject(o->linha, INFINITE); CloseHandle(o->linha); }
+    if (o->linha_red) { WaitForSingleObject(o->linha_red, INFINITE); CloseHandle(o->linha_red); }
+    redutor_fechar(o->red); redutor_fechar(o->nova); redutor_fechar(o->velha);
     CloseHandle(o->parar);
     CloseHandle(o->pronto);
+    CloseHandle(o->pedido);
     DeleteCriticalSection(&o->trava);
+    DeleteCriticalSection(&o->trava_red);
+    free(o->gravado);
     free(o);
 }
 

@@ -8,7 +8,8 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 #[no_mangle]
 pub extern "C" fn red_criar() -> *mut DfTract {
     catch_unwind(|| {
-        let ajustes = RuntimeParams::default_with_ch(1);
+        // os mesmos limiares do programa oficial; com os que vêm na biblioteca ela pula partes da rede e a voz sai pior
+        let ajustes = RuntimeParams::default_with_ch(1).with_thresholds(-15., 35., 35.);
         match DfTract::new(DfParams::default(), &ajustes) {
             Ok(d) if d.hop_size == 480 && d.sr == 48000 => Box::into_raw(Box::new(d)),
             _ => std::ptr::null_mut(),
