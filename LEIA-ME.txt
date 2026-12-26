@@ -1,0 +1,1 @@
+Redução de ruído forte do Javes_Ômega: DeepFilterNet 3, MIT ou Apache 2.0. Montada por ferramentas/reducao/forte.sh do ramo main.
