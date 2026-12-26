@@ -18,7 +18,7 @@ import time
 os.environ.setdefault("JAVES_DADOS", tempfile.mkdtemp())
 AQUI = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(AQUI), "app"))
-from javes import pastas, sdk  # noqa: E402
+from javes import modificador, pastas, reducao, sdk  # noqa: E402
 
 pasta = tempfile.mkdtemp()
 if len(sys.argv) > 1:
@@ -164,7 +164,7 @@ def computador():
 
 
 canal = 1
-faulthandler.dump_traceback_later(SEGUNDOS * 4 + 120, exit=True)
+faulthandler.dump_traceback_later(SEGUNDOS * 4.5 + 240, exit=True)
 print(conversar(False), "falas com a voz normal")
 ok("a voz normal não trava", resumo("normal"))
 print(conversar(True), "falas com a voz mudada")
@@ -215,6 +215,32 @@ for n, (taxa, canais) in enumerate(((24000, 2), (48000, 2), (16000, 1), (8000, 1
     aplicar(True, False, 2, canal)
     escuta("canal de %d Hz com %d" % (taxa, canais))
 ok("trocar de canal não trava", resumo("canais"))
+
+# as reduções de ruído e as predefinições; a forte é baixada de verdade, como no programa
+fim, erros = threading.Event(), []
+baixador = reducao.Baixador(lambda erro: (erros.append(erro), fim.set()))
+ok("baixou a redução forte", fim.wait(120) and erros == [""] and reducao.tem_forte())
+for modo, nome in ((0, "Rádio e locução"), (2, ""), (3, ""), (3, "Gospel, louvor"), (3, "Música, teclado e piano")):
+    eu.cfg["reducao"], eu.cfg["predefinicao"] = modo, nome
+    aplicar(True, False, None, canal)
+    andar(1.5)
+    escuta("redução %d, predefinição %s" % (modo, nome or "natural"))
+    estado = eu.modificador._d.mv_estado_reducao(eu.modificador._m)
+    ok("a redução está em uso", estado == (2 if modo else 0) and not eu.modificador.reducao_parou())
+    if nome:
+        m, c = forcas(nome)
+        ok("a predefinição deixa o som passar", modo == 3 and "Música" not in nome or m > 2000)
+fim_da_troca = time.perf_counter() + SEGUNDOS / 2
+while time.perf_counter() < fim_da_troca:
+    eu.cfg["reducao"], eu.cfg["predefinicao"] = random.randrange(4), random.choice(modificador.predefinicoes())[0]
+    aplicar(random.random() < .8, False, random.choice((None, None, 1, 5)), canal)
+    andar(random.random() * 0.4)
+ok("trocar redução e predefinição não trava", resumo("tratamento"))
+eu.cfg["reducao"] = 3
+aplicar(True, False, None, canal)
+andar(1.5)
+reducao.remover()
+ok("dá para remover a forte em uso", not reducao.tem_forte())
 eu.disconnect()
 eu.saiu_do_canal()
 a = time.perf_counter()

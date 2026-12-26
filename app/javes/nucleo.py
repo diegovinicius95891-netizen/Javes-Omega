@@ -12,7 +12,8 @@ import winsound
 from ctypes import byref
 from types import SimpleNamespace
 
-from .modificador import Modificador
+from . import reducao
+from .modificador import Modificador, predefinicoes
 from .pastas import EXTERNOS, achar_sdk, achar_sons
 
 sys.path.insert(0, os.path.join(achar_sdk() or "", "TeamTalkPy"))
@@ -177,6 +178,7 @@ class Nucleo(T.TeamTalk):
         self.modificador = None    # modificador.Modificador, enquanto a voz está mudada
         self.canal_da_sessao = 0   # o canal em que o SDK ainda espera a voz do modificador
         self.sessao_de_voz, self.espera_sdk = 0, 0.0
+        self.sem_tratamento = False              # o microfone não abriu pelo programa; fica o do SDK
         self.por_voz = False       # a ativação por voz foi pedida
         self.voz_pendente = False  # o SDK ainda não aceitou o último pedido
         self.filtro = lambda evento: True      # trocado pela janela, para o não perturbe
@@ -234,6 +236,18 @@ class Nucleo(T.TeamTalk):
         """Em milésimos. Se o canal controla o ganho, o meu não vale."""
         return 1000 if self.canal_agc and self.canal_agc.bEnableAGC else para_volume(self.cfg["microfone"])
 
+    def predefinicao(self):
+        """(número, se é para música) da predefinição escolhida."""
+        if self.cfg["predefinicao"]:
+            for n, (nome, _, musica) in enumerate(predefinicoes()):
+                if nome == self.cfg["predefinicao"]:
+                    return n, musica
+        return 0, False
+
+    def trata(self):
+        """O microfone passa pelo programa mesmo sem voz mudada?"""
+        return not self.sem_tratamento and (self.cfg["reducao"] >= reducao.LEVE or self.predefinicao()[0] > 0)
+
     def por_pc(self, dados):
         m = self.modificador
         if m:
@@ -251,7 +265,7 @@ class Nucleo(T.TeamTalk):
             return
         # com o som do computador junto, o ganho do microfone é dado só na voz, antes da mistura
         T._SetSoundInputGainLevel(self._tt, self.ganho_do_microfone() if pc is None else 1000)
-        if canal and (voz or pc is not None or voz == 0 and self.canal_da_sessao == canal):
+        if canal and (voz or self.trata() or pc is not None or voz == 0 and self.canal_da_sessao == canal):
             T._EnableVoiceTransmission(self._tt, False)
             T._EnableVoiceActivation(self._tt, False)
             if self.canal_da_sessao != canal:
@@ -262,6 +276,7 @@ class Nucleo(T.TeamTalk):
                 self.modificador = Modificador(
                     self._tt, T._InsertAudioBlock, T._GetMyChannelID, canal, self.sessao_de_voz, self._mic_windows(),
                     voz or 0, self._formato(self.getChannel(canal).audiocodec), pc)
+            self.modificador.tratar(self.predefinicao()[0], reducao.caminho(self.cfg["reducao"]))
             self.modificador.ajustar(voz or 0, falar, por_voz, self.cfg["nivel_voz"], self.ganho_do_microfone(), pc)
             self.voz_pendente = False
             return
@@ -338,6 +353,7 @@ class Nucleo(T.TeamTalk):
     def iniciar_som(self):
         """initSoundDevices() do cliente oficial. Devolve uma lista de erros."""
         erros = []
+        self.sem_tratamento = False
         self.fechar_modificador()              # quem chama, ou o relógio da janela, liga de novo
         T._CloseSoundInputDevice(self._tt)
         T._CloseSoundOutputDevice(self._tt)
@@ -372,12 +388,14 @@ class Nucleo(T.TeamTalk):
         c = self.cfg
         p = T.AudioPreprocessor()
         canal = self.canal_agc if self.canal_agc and self.canal_agc.bEnableAGC else None
-        if canal or c["reduzir_ruido"] or c["ganho_automatico"] or c["cancelar_eco"]:
+        # as outras reduções são do programa; se o microfone não passa por ele, fica a do SDK
+        ruido = (c["reducao"] == reducao.SIMPLES or c["reducao"] and self.sem_tratamento) and not self.predefinicao()[1]
+        if canal or ruido or c["ganho_automatico"] or c["cancelar_eco"]:
             p.nPreprocessor = T.AudioPreprocessorType.WEBRTC_AUDIOPREPROCESSOR
             w = p.webrtc
             w.preamplifier_fFixedGainFactor = 1.0
             w.echocanceller_bEnable = c["cancelar_eco"] and self._duplex_possivel()
-            w.noisesuppression_bEnable, w.noisesuppression_nLevel = c["reduzir_ruido"], 2
+            w.noisesuppression_bEnable, w.noisesuppression_nLevel = bool(ruido), 2
             w.gaincontroller2_bEnable = bool(canal) or c["ganho_automatico"]
             w.gaincontroller2_fixeddigital_fGainDB = (
                 49.9 * canal.nGainLevel / 32000.0 if canal else 0.0)

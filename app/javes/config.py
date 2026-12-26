@@ -29,7 +29,7 @@ CATEGORIA_DO_EVENTO = {
 }
 
 PADRAO = {
-    "versao_config": 3,
+    "versao_config": 4,
     # Geral
     "apelido": "Sem nome",
     "genero": 2,                  # 0 masculino, 1 feminino, 2 neutro
@@ -71,7 +71,9 @@ PADRAO = {
     "saida_uid": "",
     "cancelar_eco": False,
     "ganho_automatico": False,
-    "reduzir_ruido": False,
+    "reducao": 0,                 # de ruído: 0 desligada, 1 do TeamTalk, 2 leve, 3 forte
+    "reducao_ultima": 2,          # a que o menu liga de volta
+    "predefinicao": "",           # do microfone, pelo nome; vazio é a natural
     "volume": 50,
     "microfone": 50,
     "nivel_voz": 2,
@@ -226,6 +228,8 @@ class Config(dict):
             self["midia_volume"] = min(100, 2 * self["midia_volume"]) if "midia_volume" in lido else 100
             self["volumes_usuarios"] = {c: [v[0], None if v[1] == 50 else v[1], *v[2:]]
                                         for c, v in self["volumes_usuarios"].items()}
+        if lido.get("versao_config", 1) < 4 and lido.get("reduzir_ruido") is True:
+            self["reducao"] = self["reducao_ultima"] = 1
         self["ptt_teclas"] = juntar_lados(self["ptt_teclas"])
         self["versao_config"] = PADRAO["versao_config"]
         self["servidores"] = [{**SERVIDOR_PADRAO, **s} for s in self["servidores"]]

@@ -15,10 +15,10 @@ from datetime import datetime
 
 import wx
 
-from . import NOME, VERSAO, admin, atualizador, captura, dialogos as D, forum, historico, live, pastas, ttfile
+from . import NOME, VERSAO, admin, atualizador, captura, dialogos as D, forum, historico, live, pastas, reducao, ttfile
 from .config import CATEGORIA_DO_EVENTO, PASTA
 from .fala import Fala
-from .modificador import ErroVoz, vozes
+from .modificador import ErroVoz, Gravacao, predefinicoes, vozes
 from .nucleo import (IGNORAR, Nucleo, T, Tocador, erro_texto, foto, ganho_da_sala, para_volume,
                      partes_de_texto, tamanho_legivel, tempo)
 from .relogio import Relogio
@@ -55,6 +55,7 @@ COMANDOS = [
     ("C&liente", "Configuração de &som", "eco", "Cancelamento de &eco", "", True),
     ("C&liente", "Configuração de &som", "agc", "Controle automático de &ganho", "", True),
     ("C&liente", "Configuração de &som", "ruido", "Redução de &ruído", "", True),
+    ("C&liente", "Configuração de &som", "qualidade_mic", "&Qualidade do microfone...", "Ctrl+Shift+Q", False),
     ("C&liente", "", "gravar", "&Gravar conversas em disco...", "Ctrl+Alt+A", True),
     ("C&liente", "", "falar_estatisticas", "Falar &estatísticas da conexão", "Ctrl+T", False),
     ("C&liente", "", "historico", "Procurar no &histórico...", "Ctrl+F", False),
@@ -175,6 +176,8 @@ class Grupo:
         self.atualizando = False
         self.pronta = ""                 # versão nova já baixada, esperando reiniciar
         self.reiniciar = False
+        self.baixador = self.dialogo_baixar = self.dialogo_mic = None      # da redução de ruído forte
+        self.ligar_forte = False
 
 
 class Principal(wx.Frame):
@@ -201,6 +204,7 @@ class Principal(wx.Frame):
         self.mic_tx = None               # True aberto, False fechado, None como a pessoa deixou
         self.preparando = False
         self.live, self.tocador_live = None, Tocador(self.n)      # live.Sessao, enquanto conectado
+        self.tocador_teste, self.testando_mic = Tocador(self.n), False
         self.voz, self.vozes = 0, []     # a voz escolhida no modificador; 0 é a normal, e sempre começa nela
         self.passos = 0
         self.np = None                   # status anterior, enquanto o não perturbe está ativado
@@ -277,7 +281,7 @@ class Principal(wx.Frame):
     def _marcar_menus(self):
         c, m = self.cfg, self.itens_menu
         for ident, valor in (("eco", c["cancelar_eco"]), ("agc", c["ganho_automatico"]),
-                             ("ruido", c["reduzir_ruido"]), ("gravar", bool(self.gravando)),
+                             ("ruido", bool(c["reducao"])), ("gravar", bool(self.gravando)),
                              ("pergunta", self.status_modo & MODO == 2), ("ouvir_me", c["ouvir_a_mim"]),
                              ("ptt", c["ptt_ativo"]), ("ativacao", self.n.por_voz),
                              ("fala", c["fala_ativa"]), ("sons", c["sons_ativos"]),
@@ -689,6 +693,8 @@ class Principal(wx.Frame):
             logging.error("O SDK recusou a voz do modificador; abrindo outra sessão")
             self.n.fechar_modificador()
             self.n.canal_da_sessao = 0
+        elif self.n.modificador and self.n.modificador.reducao_parou():
+            self._reducao_parou(self.n.modificador.reducao_parou())
         if self.n.voz_pendente:
             self._aplicar_voz()
         falando = self.n.falando()
@@ -748,6 +754,8 @@ class Principal(wx.Frame):
         """Junta a tecla de falar, a ativação por voz e o microfone da transmissão."""
         falar = bool(self.meu_canal) and (self.ptt_ligado or self.mic_tx is True)
         quer = self.cfg["ativacao_voz"] and self.mic_tx is not False and self.na_frente()
+        if self.testando_mic:                    # a sala não precisa ouvir o teste
+            falar = quer = False
         pc = ganho_da_sala(self.midia_volume.Value) if self._pc_no_microfone() else None
         canal = self.meu_canal if self.na_frente() or falar or pc is not None else 0
         try:
@@ -755,10 +763,16 @@ class Principal(wx.Frame):
         except ErroVoz as erro:
             logging.error("Modificador de voz: %s", erro)
             self.voz = 0
+            tratava = self.n.trata()
+            self.n.sem_tratamento = True
+            self.n.aplicar_audio()
             self.n.aplicar_voz(falar, quer, None, canal)
             self._mostrar_voz()
             self.lista_voz.SetSelection(0)
-            self.problema("O modificador parou: %s. Você está com a voz normal" % erro)
+            if tratava:
+                self.problema("As melhorias do microfone pararam: %s. Você está com o microfone normal" % erro)
+            else:
+                self.problema("O modificador parou: %s. Você está com a voz normal" % erro)
             if pc is not None:
                 wx.CallAfter(self.parar_midia)
 
@@ -879,6 +893,8 @@ class Principal(wx.Frame):
             self._som_mudou(True)
         elif e == E.CLIENTEVENT_LOCAL_MEDIAFILE and m.nSource == self.tocador_live.numero:
             self.tocador_live.mudou(m.mediafileinfo.nStatus)
+        elif e == E.CLIENTEVENT_LOCAL_MEDIAFILE and m.nSource == self.tocador_teste.numero:
+            self.tocador_teste.mudou(m.mediafileinfo.nStatus)
         elif e == E.CLIENTEVENT_AUDIOINPUT and self.n.modificador and m.audioinputprogress.uQueueMSec > 400:
             self.n.modificador.pular(m.audioinputprogress.uQueueMSec - 60)
 
@@ -2378,7 +2394,7 @@ class Principal(wx.Frame):
                 self.conectar(d.escolhido)
 
     def cmd_preferencias(self):
-        som = ("sistema_som", "entrada_uid", "saida_uid", "cancelar_eco", "ganho_automatico", "reduzir_ruido")
+        som = ("sistema_som", "entrada_uid", "saida_uid", "cancelar_eco", "ganho_automatico")
         antes = {k: self.cfg[k] for k in som + ("apelido", "status_msg", "genero", "atalhos", "volume_midia_inicial")}
         comandos = [(c[2], (c[1] + ": " + c[3] if c[1] else c[3]).replace("&", "").rstrip("."), c[4]) for c in COMANDOS]
         with D.Preferencias(self, self.cfg, self.n, comandos) as d:
@@ -2437,9 +2453,111 @@ class Principal(wx.Frame):
         self._alternar_som("ganho_automatico", "Ganho automático")
 
     def cmd_ruido(self):
-        self.cfg["reduzir_ruido"] = not self.cfg["reduzir_ruido"]
-        self.n.aplicar_audio()
-        self.opcao("Redução de ruído %s" % ("ligada" if self.cfg["reduzir_ruido"] else "desligada"))
+        self.mudar_reducao(0 if self.cfg["reducao"] else self.cfg["reducao_ultima"])
+        self.opcao("Redução de ruído: %s" % reducao.NOMES[self.cfg["reducao"]].split(",")[0].lower())
+
+    # ---- qualidade do microfone
+    def cmd_qualidade_mic(self, pai=None):
+        try:
+            lista = predefinicoes()
+        except ErroVoz as erro:
+            self.problema("Não consegui abrir as melhorias do microfone: %s" % erro)
+            return
+        with D.DialogoMicrofone(pai or self, self, lista) as d:
+            self.grupo.dialogo_mic = d
+            d.ShowModal()
+            self.grupo.dialogo_mic = None
+            d.encerrar()
+
+    def _microfone_mudou(self, tratava):
+        self.cfg.salvar()
+        for j in self.grupo.janelas:
+            j.n.sem_tratamento = False
+            j.n.aplicar_audio()
+            j._aplicar_voz()
+            j._marcar_menus()
+        if self.grupo.dialogo_mic:
+            self.grupo.dialogo_mic.atualizar()
+        if self.cfg["cancelar_eco"] and self.n.trata() and not tratava:
+            self.problema("Com isso, o cancelamento de eco não funciona. Use fone")
+
+    def mudar_reducao(self, modo):
+        """Escolher outra enquanto a forte baixa é desistir de ligar a forte no fim, mas não de baixar."""
+        self.grupo.ligar_forte = False
+        tratava = self.n.trata()
+        self.cfg["reducao"] = modo
+        if modo:
+            self.cfg["reducao_ultima"] = modo
+        self._microfone_mudou(tratava)
+
+    def mudar_predefinicao(self, nome):
+        tratava = self.n.trata()
+        self.cfg["predefinicao"] = nome
+        self._microfone_mudou(tratava)
+
+    def baixar_forte(self):
+        """Enquanto baixa, fica a leve."""
+        self.mudar_reducao(reducao.LEVE)
+        self.grupo.ligar_forte = True
+        if not self.grupo.baixador:
+            self.grupo.baixador = reducao.Baixador(lambda erro: wx.CallAfter(self._baixou_forte, erro))
+
+    def parar_de_baixar(self):
+        if self.grupo.baixador:
+            self.grupo.baixador.cancelar()
+            self.grupo.baixador = None
+            self.grupo.ligar_forte = False
+            self.opcao("Parei de baixar. Você está com a redução leve")
+
+    def _baixou_forte(self, erro):
+        j = self.grupo.atual if self not in self.grupo.janelas else self
+        if not j or not self.grupo.baixador:
+            return
+        self.grupo.baixador = None
+        if self.grupo.dialogo_baixar:
+            self.grupo.dialogo_baixar.EndModal(wx.ID_OK)
+        if erro:
+            self.grupo.ligar_forte = False
+            j.problema("A redução forte não foi baixada: %s" % erro)
+        elif self.grupo.ligar_forte:
+            j.mudar_reducao(reducao.FORTE)
+            j.opcao("Redução forte pronta e ligada")
+        else:
+            j.opcao("Redução forte baixada. Para usar, escolha em Qualidade do microfone")
+
+    def remover_forte(self):
+        try:
+            reducao.remover()
+        except OSError as erro:
+            logging.error("Remover a redução forte: %r", erro)
+            self.problema("Não consegui remover a redução forte")
+            return
+        if self.cfg["reducao"] == reducao.FORTE:
+            self.mudar_reducao(reducao.LEVE)
+        self.opcao("Redução forte removida")
+
+    def _reducao_parou(self, motivo):
+        """O computador não deu conta, ou a DLL falhou: passa para a mais simples que houver."""
+        modo = self.cfg["reducao"]
+        logging.error("Redução de ruído %d: %s", modo, motivo)
+        self.mudar_reducao(modo - 1 if modo > reducao.SIMPLES else reducao.DESLIGADA)
+        self.problema("A redução de ruído parou, porque %s. Passei para a %s" % (
+            motivo, reducao.NOMES[self.cfg["reducao"]].split(",")[0].lower()))
+
+    def gravar_teste(self, segundos):
+        """Começa a gravar o microfone sem a sala ouvir. None se não deu."""
+        self.testando_mic = True
+        self._aplicar_voz()
+        try:
+            return Gravacao(self.n._mic_windows(), segundos)
+        except ErroVoz as erro:
+            self.fim_do_teste()
+            self.problema("Não deu para gravar: %s" % erro)
+            return None
+
+    def fim_do_teste(self):
+        self.testando_mic = False
+        self._aplicar_voz()
 
     def cmd_gravar(self):
         if self.gravando:

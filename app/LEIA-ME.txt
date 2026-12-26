@@ -41,6 +41,17 @@ Fechar volta à voz normal e tira a lista. O programa sempre abre com a voz norm
 Funciona com a tecla de falar e com a ativação por voz. O ganho do microfone, a redução de ruído e o ganho automático continuam valendo. O cancelamento de eco não vale para a voz mudada.
 Para abrir com uma tecla, escolha uma em Preferências, guia Atalhos.
 
+QUALIDADE DO MICROFONE
+Control Shift Q abre a janela. Ela também está no menu Cliente, Configuração de som, e em Preferências, guia Sistema de som. O que você escolhe vale na hora e fica guardado. Tudo começa desligado.
+Redução de ruído tem quatro opções. Desligada. Simples, a do próprio TeamTalk. Leve, a RNNoise, que tira bem mais barulho e serve para qualquer computador. Forte, a DeepFilterNet, que tira ainda mais, principalmente teclado e barulho que muda, e pede um computador melhor.
+A forte precisa baixar um arquivo de 13 MB, uma vez só. O programa pergunta antes. Enquanto baixa, você fica com a leve, e no fim ele troca sozinho. Dá para fechar a janela do download e continuar conversando, ou parar. Depois de baixada, aparece um botão para remover.
+Se o computador não der conta, o programa passa sozinho para uma mais leve e avisa.
+Predefinição do microfone ajusta o som: corta o grave que sobra, equaliza, deixa o volume parelho, segura os picos e o chiado do S. São 19: natural, voz limpa, rádio e locução, podcast, narração e devocional, pregação, gospel, música para canto, canto pop, rap, teclado e piano, violão, banda ou caixa de som, microfone de notebook, headset simples, clarear voz abafada, encorpar voz fina, falar baixo e lugar barulhento. A natural não muda nada.
+Teclado, violão e banda desligam a redução de ruído enquanto estão escolhidas, porque ela corta as notas. Para música, desligue também o ganho automático.
+Gravar 6 segundos e comparar grava o teu microfone sem a sala ouvir, e toca primeiro o som original e, depois do bipe, com as tuas escolhas. Ouvir de novo usa a mesma gravação, então dá para trocar a predefinição e comparar. A redução simples não aparece nesse teste.
+Com a redução leve, a forte ou uma predefinição, o cancelamento de eco não funciona. Use fone. O microfone é tratado em um canal só, sem estéreo, e a voz sai com um atraso de uns 30 milésimos de segundo quando a redução está ligada.
+O item Redução de ruído, do menu, desliga e liga de volta a última que você usou.
+
 TRANSFERÊNCIA DE ARQUIVOS
 Ao enviar ou baixar um arquivo que demora mais de um segundo, abre uma janela com a lista dos arquivos, quanto já foi e quanto tempo falta, e uma barra de progresso, que o leitor de tela acompanha. Enter em um arquivo fala como ele está agora.
 Fechar e continuar transferindo, ou Escape, tira a janela, e o arquivo segue. Um aviso diz quando acabar. Para ver a janela de novo, vá em Canais, Ver as transferências de arquivos.
@@ -120,6 +131,7 @@ Control Shift 1, 2, 4, 5, 6 e 8 interceptam o mesmo tipo. Só para administrador
 Control Shift 3 ouvir a mim mesmo
 Control Shift M mudo na voz do usuário
 Control Shift N não perturbe
+Control Shift Q qualidade do microfone
 Control Shift U usuários online
 Control F9 contas de usuário, Control Shift F9 usuários banidos
 Alt 1 até Alt 0 reler as últimas mensagens
@@ -143,6 +155,7 @@ Vídeo, área de trabalho compartilhada, login da BearWare.dk e lista pública d
 CRÉDITOS
 O arquivo Placasom.exe, que captura o som de um programa, vem da Mini Mesa de Som, de Vinicius Siqueira, com licença MIT.
 A biblioteca nvdaControllerClient64.dll é da NV Access, com licença LGPL 2.1.
+A redução de ruído leve é a RNNoise, de Jean-Marc Valin e outros, com licença BSD. A forte é a DeepFilterNet, de Hendrik Schröter, com licença MIT ou Apache 2.0.
 O 7za.exe é o 7-Zip, de Igor Pavlov, com licença LGPL.
 O programa usa Python, wxPython e, na voz online do Javes Live, o edge-tts com o aiohttp. As licenças estão na pasta lib.
 

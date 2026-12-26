@@ -5,11 +5,12 @@ import re
 
 import wx
 
-from . import NOME, historico, ttfile
+from . import NOME, historico, pastas, reducao, ttfile
 from .relogio import Relogio
 from .captura import programas_abertos
 from .config import CATEGORIAS, SERVIDOR_PADRAO, juntar_lados
 from .fala import EVENTOS
+from .modificador import ErroVoz
 from .nucleo import SONS, T, codec_padrao, pacotes_de_som, para_percentual, tamanho_legivel
 
 BORDA = wx.ALL | wx.EXPAND
@@ -726,6 +727,181 @@ class JanelaTransferencias(wx.Frame):
         self.Destroy()
 
 
+class DialogoBaixar(Dialogo):
+    """O progresso do download da redução forte. Fechar deixa baixando."""
+
+    def __init__(self, pai, baixador, cancelar):
+        super().__init__(pai, "Baixando a redução forte")
+        self.baixador, self.cancelar = baixador, cancelar
+        self.barra = self.f.rotulado("Progresso:", lambda: wx.Gauge(self, range=100))
+        fechar = self.f.botao("&Fechar e continuar baixando", lambda: self.EndModal(wx.ID_CANCEL))
+        fechar.SetId(wx.ID_CANCEL)               # Escape faz o mesmo
+        self.f.botao("&Parar de baixar", self.parar)
+        self.SetSizerAndFit(self.f.s)
+        self.CentreOnParent()
+        self.relogio = Relogio(self, self.passo)
+        self.relogio.Start(200)
+        fechar.SetFocus()
+
+    def passo(self):
+        p = self.baixador.percentual
+        if self.barra.Value != p:
+            self.barra.SetValue(p)
+            self.SetTitle("%d por cento, baixando a redução forte" % p)
+
+    def parar(self):
+        self.cancelar()
+        self.EndModal(wx.ID_CANCEL)
+
+
+class DialogoMicrofone(Dialogo):
+    """Redução de ruído e predefinições. Cada escolha vale na hora, para a pessoa ir ouvindo."""
+    SEGUNDOS = 6
+
+    def __init__(self, pai, dono, predefinicoes):
+        super().__init__(pai, "Qualidade do microfone")
+        self.dono, self.cfg, self.predefinicoes = dono, dono.cfg, predefinicoes
+        self.gravacao, self.gravando, self.preparando = None, False, False
+        self.arquivo = os.path.join(pastas.DADOS, "teste-do-microfone.wav")
+        self.reducao = self.f.escolha("&Redução de ruído:", reducao.NOMES, self.cfg["reducao"])
+        nomes = [n for n, _, _ in predefinicoes]
+        escolhida = self.cfg["predefinicao"]
+        self.pred = self.f.escolha("&Predefinição do microfone:", ["%s: %s" % (n, c) for n, c, _ in predefinicoes],
+                                   nomes.index(escolhida) if escolhida in nomes else 0)
+        self.botao_gravar = self.f.botao("", self.gravar)
+        self.botao_ouvir = self.f.botao("&Ouvir de novo com as escolhas de agora", lambda: self.tocar(False))
+        self.botao_ouvir.Disable()
+        self.botao_remover = self.f.botao("Re&mover a redução forte deste computador", self.remover)
+        self.concluir(wx.CLOSE)
+        self.SetEscapeId(wx.ID_CLOSE)
+        self.relogio = Relogio(self, self.passo)
+        self.reducao.Bind(wx.EVT_CHOICE, self.mudou_reducao)
+        self.pred.Bind(wx.EVT_CHOICE, self.mudou_pred)
+        self._rotulos()
+        self.reducao.SetFocus()
+
+    def _rotulos(self):
+        self.botao_gravar.SetLabel("Parar a &gravação" if self.gravando else
+                                   "&Gravar %d segundos e comparar" % self.SEGUNDOS)
+        self.botao_remover.Show(reducao.tem_forte())
+        self.Layout()
+
+    def atualizar(self):
+        """A redução mudou por fora: acabou de baixar, ou o computador não deu conta."""
+        self.reducao.SetSelection(self.cfg["reducao"])
+        self._rotulos()
+
+    def mudou_reducao(self, _e):
+        modo = self.reducao.Selection
+        if modo == self.cfg["reducao"]:
+            return
+        if modo == reducao.FORTE and not reducao.tem_forte():
+            # a lista avisa a mudança antes de terminar de tratar a tecla
+            wx.CallAfter(self.pedir_forte)
+            return
+        self.dono.mudar_reducao(modo)
+
+    def pedir_forte(self):
+        if not self.dono.grupo.baixador and not confirmar(
+                self, "A redução forte precisa baixar um arquivo de %s, uma vez só. Baixar agora?" % reducao.MB, self.Title):
+            self.atualizar()
+            return
+        self.dono.baixar_forte()
+        self.atualizar()
+        with DialogoBaixar(self, self.dono.grupo.baixador, self.dono.parar_de_baixar) as d:
+            self.dono.grupo.dialogo_baixar = d
+            d.ShowModal()
+            d.relogio.Stop()
+            self.dono.grupo.dialogo_baixar = None
+        self.reducao.SetFocus()
+
+    def remover(self):
+        if confirmar(self, "Remover a redução forte? Você pode baixar de novo quando quiser.", self.Title):
+            self.reducao.SetFocus()
+            self.dono.remover_forte()
+            self.atualizar()
+
+    def mudou_pred(self, _e):
+        n = self.pred.Selection
+        self.dono.mudar_predefinicao(self.predefinicoes[n][0] if n else "")
+
+    # ---- gravar e ouvir
+    def gravar(self):
+        if self.preparando:
+            return
+        if self.gravando:
+            self._parar_gravacao()
+            self.dono.fala.dizer("Parei", True)
+            return
+        self.dono.tocador_teste.parar()
+        nova = self.dono.gravar_teste(self.SEGUNDOS)
+        if nova:
+            if self.gravacao:
+                self.gravacao.fechar()
+            self.gravacao, self.gravando = nova, True
+            self.botao_ouvir.Disable()
+            self._rotulos()
+            self.relogio.Start(100)
+            self.dono.fala.dizer("Fale agora, por %d segundos" % self.SEGUNDOS, True)
+
+    def _parar_gravacao(self):
+        self.relogio.Stop()
+        if self.gravacao:
+            self.gravacao.fechar()
+        self.gravacao, self.gravando = None, False
+        self.dono.fim_do_teste()
+        self._rotulos()
+
+    def passo(self):
+        try:
+            if not self.gravacao.pronta():
+                return
+        except ErroVoz as erro:
+            self._parar_gravacao()
+            self.dono.problema("A gravação parou: %s" % erro)
+            return
+        self.relogio.Stop()
+        self.gravacao.guardar()
+        self.gravando = False
+        self.dono.fim_do_teste()
+        self._rotulos()
+        self.botao_ouvir.Enable()
+        self.tocar(True)
+
+    def tocar(self, antes):
+        if self.preparando or not self.gravacao:
+            return
+        self.preparando = True
+        self.dono.tocador_teste.parar()
+        dll, pred, ganho = reducao.caminho(self.cfg["reducao"]), max(0, self.pred.Selection), self.dono.n.ganho_do_microfone()
+
+        def pronto(certo, erro):
+            if not self:
+                return
+            self.preparando = False
+            if erro or not self.dono.tocador_teste.tocar(self.arquivo, 100):
+                self.dono.problema("Não consegui tocar a gravação" + (": " + erro if erro else ""))
+                return
+            avisos = ["Primeiro o som original, e depois do bipe, com as tuas escolhas" if antes else ""]
+            if self.cfg["reducao"] == reducao.SIMPLES:
+                avisos.append("A redução simples só funciona na sala, então aqui ela não aparece")
+            elif not certo:
+                avisos.append("A redução de ruído não abriu")
+            if any(avisos):
+                self.dono.fala.dizer(". ".join(a for a in avisos if a), True)
+        self.dono._em_fundo(lambda: self.gravacao.wav(self.arquivo, dll, pred, ganho, antes), pronto)
+
+    def encerrar(self):
+        if self.gravando:
+            self._parar_gravacao()
+        self.relogio.Stop()
+        self.dono.tocador_teste.parar()
+        try:
+            os.remove(self.arquivo)
+        except OSError:
+            pass
+
+
 class JanelaPrivada(wx.Frame):
     """Conversa privada com um usuário."""
 
@@ -1057,9 +1233,14 @@ class Preferencias(wx.Dialog):
         self.botao_teste = f.botao("&Testar: ouvir o meu microfone", self.testar)
         self._caixa(f, "cancelar_eco", "Cancelamento de &eco")
         self._caixa(f, "ganho_automatico", "Ganho automático do &microfone")
-        self._caixa(f, "reduzir_ruido", "Redução de &ruído do microfone")
+        f.botao("Redução de &ruído e predefinições do microfone...", self.qualidade)
         self.midia = f.nivel("&Volume da mídia que eu ouço, dos outros e a minha (50 é o normal):",
                              self.cfg["volume_midia_inicial"])
+
+    def qualidade(self):
+        """O que muda ali vale na hora, e não depende do OK daqui."""
+        self.parar_teste()
+        self.Parent.cmd_qualidade_mic(self)
 
     def listar_dispositivos(self, entrada_uid="", saida_uid=""):
         sistema = self.SISTEMAS[self.sistema.Selection][0]

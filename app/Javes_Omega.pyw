@@ -14,7 +14,7 @@ if struct.calcsize("P") != 8:
 import wx
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from javes import NOME, VERSAO, pastas, sdk  # noqa: E402
+from javes import NOME, VERSAO, pastas, reducao, sdk  # noqa: E402
 from javes.fala import Fala  # noqa: E402
 from javes.relogio import Relogio  # noqa: E402
 
@@ -144,6 +144,7 @@ def _anotar_quedas():
 
 def main():
     pastas.preparar()
+    reducao.limpar()
     registro = os.path.join(pastas.DADOS, "erros.log")
     logging.basicConfig(filename=registro, encoding="utf-8", format="%(asctime)s %(message)s")
     quedas = _anotar_quedas()  # noqa: F841

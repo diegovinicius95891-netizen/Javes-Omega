@@ -56,6 +56,12 @@ static Redutor *redutor_abrir(const WCHAR *caminho) {
     r->soltar = (void *)GetProcAddress(d, "red_soltar");
     if (!r->criar || !r->passo || !r->soltar || !(r->estado = r->criar())) { free(r); return NULL; }
     r->atraso = 3;
+    /* o primeiro bloco com som é bem mais demorado; melhor aqui do que no meio da fala */
+    float x[480], y[480];
+    for (int k = 0; k < 8; k++) {
+        for (int i = 0; i < 480; i++) x[i] = .002f * ((i * 7919 + k * 104729) % 200 / 100.0f - 1);
+        r->passo(r->estado, x, y);
+    }
     return r;
 }
 static void redutor_fechar(Redutor *r) { if (r) { r->soltar(r->estado); free(r); } }
@@ -142,7 +148,7 @@ static void reduzir(Modificador *o, const float *entra, float *sai) {
     }
     if (!certo) memcpy(sai, entra, BLOCO * sizeof *sai);
     if ((!certo || lenta) && !o->velha) {
-        InterlockedExchange(&o->estado_red, certo ? -2 : -3);
+        InterlockedCompareExchange(&o->estado_red, certo ? -2 : -3, 2);      /* se já pediram outra, não avisa */
         o->velha = o->red;
         o->red = NULL;
         SetEvent(o->pedido);
@@ -381,7 +387,7 @@ SAIDA void mv_reducao(Modificador *o, const WCHAR *caminho) {
     EnterCriticalSection(&o->trava_red);
     lstrcpynW(o->quer, caminho, MAX_PATH);
     LeaveCriticalSection(&o->trava_red);
-    if (caminho[0]) InterlockedExchange(&o->estado_red, 1);
+    InterlockedExchange(&o->estado_red, caminho[0] ? 1 : 0);
     InterlockedExchange(&o->pedir_red, 1);
     SetEvent(o->pedido);
 }

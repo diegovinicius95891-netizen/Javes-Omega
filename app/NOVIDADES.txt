@@ -1,3 +1,12 @@
+JAVES_ÔMEGA 1.11.0
+
+QUALIDADE DO MICROFONE
+Control Shift Q abre a nova janela, que também está no menu Cliente, Configuração de som. Tudo começa desligado, e o que você escolhe vale na hora.
+Duas reduções de ruído novas. A leve serve para qualquer computador. A forte tira mais barulho, pede um computador melhor e baixa um arquivo de 13 MB, uma vez só, dentro do programa.
+São 19 predefinições de microfone, com equalização e volume parelho: rádio, podcast, narração e devocional, pregação, gospel, canto, rap, teclado, violão, notebook, headset e outras.
+Dá para gravar 6 segundos e ouvir o antes e o depois, sem a sala ouvir.
+Com essas melhorias ligadas, o cancelamento de eco não funciona. Use fone.
+
 JAVES_ÔMEGA 1.10.0
 
 CONTROL S PARA A TRANSMISSÃO
