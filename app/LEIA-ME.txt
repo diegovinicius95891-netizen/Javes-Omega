@@ -41,6 +41,11 @@ Fechar volta à voz normal e tira a lista. O programa sempre abre com a voz norm
 Funciona com a tecla de falar e com a ativação por voz. O ganho do microfone, a redução de ruído e o ganho automático continuam valendo. O cancelamento de eco não vale para a voz mudada.
 Para abrir com uma tecla, escolha uma em Preferências, guia Atalhos.
 
+TRANSFERÊNCIA DE ARQUIVOS
+Ao enviar ou baixar um arquivo que demora mais de um segundo, abre uma janela com a lista dos arquivos, quanto já foi e quanto tempo falta, e uma barra de progresso, que o leitor de tela acompanha. Enter em um arquivo fala como ele está agora.
+Fechar e continuar transferindo, ou Escape, tira a janela, e o arquivo segue. Um aviso diz quando acabar. Para ver a janela de novo, vá em Canais, Ver as transferências de arquivos.
+Parar e fechar interrompe tudo, e Delete interrompe só o arquivo selecionado. O pedaço que já tinha sido baixado é apagado.
+
 JAVES LIVE
 Lê em voz alta os comentários novos de uma live do YouTube. No Alt Y, Javes Live, Conectar: cole o link da live ou o código de 11 letras. Só entram comentários feitos depois que você conectou.
 Aparece uma lista antes das guias, com o estado, o último comentário lido, pausar, pular, limpar a fila, voz, volume, velocidade, filtros, ver os comentários, trocar de live e desconectar. Enter aciona, e seta para a esquerda ou a direita muda a voz, o volume e a velocidade.
@@ -122,7 +127,7 @@ Control Alt X mover vários usuários
 Control Alt M mover o usuário selecionado
 Control K chutar do canal, Control B banir do canal
 Control Alt K chutar do servidor, Control Alt B banir do servidor
-Control S transmitir música ou outra mídia
+Control S transmitir música ou outra mídia, ou parar o que está sendo transmitido
 Control P pausar a mídia
 Control T estatísticas da conexão
 Control F procurar no histórico

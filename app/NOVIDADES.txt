@@ -1,3 +1,12 @@
+JAVES_ÔMEGA 1.10.0
+
+CONTROL S PARA A TRANSMISSÃO
+Com algo sendo transmitido, Control S para. Sem nada tocando, ele abre a escolha do arquivo, como antes.
+
+BARRA DE PROGRESSO DOS ARQUIVOS
+Ao enviar ou baixar um arquivo, uma janela mostra o progresso e quanto tempo falta. Dá para fechar e deixar transferindo, ou parar e fechar.
+Em Canais, Ver as transferências de arquivos, você abre a janela de novo.
+
 JAVES_ÔMEGA 1.9.0
 
 JAVES LIVE

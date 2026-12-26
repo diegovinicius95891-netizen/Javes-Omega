@@ -677,6 +677,55 @@ def inteiro(lista):
     return lista.GetClientData(n) if n != wx.NOT_FOUND else ""
 
 
+class JanelaTransferencias(wx.Frame):
+    """O andamento dos arquivos que vão e vêm. Fechar deixa tudo continuar; só o outro botão para."""
+
+    def __init__(self, pai, texto, parar, ao_fechar, atualizar):
+        super().__init__(pai, title="Transferência de arquivos", size=(560, 300))
+        self.parar, self.ao_fechar, self.atualizar = parar, ao_fechar, atualizar
+        p = wx.Panel(self)
+        f = Formulario(p)
+        self.lista = f.rotulado("&Arquivos:", lambda: ListaTransmissao(p, texto, lambda *a: None, self.falar))
+        self.barra = f.rotulado("Progresso:", lambda: wx.Gauge(p, range=100))
+        f.botao("&Fechar e continuar transferindo", self.Close)
+        f.botao("&Parar e fechar", lambda: self.parar(None))
+        p.SetSizer(f.s)
+        self.Bind(wx.EVT_CHAR_HOOK, self.ao_teclar)
+        self.Bind(wx.EVT_CLOSE, self.ao_sair)
+        self.lista.SetFocus()
+
+    def mostrar(self, numeros, percentual):
+        if numeros != self.lista.linhas:
+            self.lista.montar(numeros)
+        self.lista.atualizar()
+        if self.barra.Value != percentual:
+            self.barra.SetValue(percentual)
+            self.SetTitle("%d por cento, transferência de arquivos" % percentual)
+
+    def falar(self, numero):
+        self.atualizar()
+        self.lista.atualizar(tudo=True)
+        self.Parent.fala.dizer(self.lista.texto(numero), True)
+
+    def ao_teclar(self, e):
+        if e.GetKeyCode() == wx.WXK_ESCAPE or e.GetKeyCode() == ord("W") and e.ControlDown():
+            self.Close()
+        elif e.GetKeyCode() == wx.WXK_DELETE and self.FindFocus() is self.lista and self.lista.atual() is not None:
+            self.parar(self.lista.atual())
+        else:
+            if e.GetKeyCode() in (wx.WXK_UP, wx.WXK_DOWN, wx.WXK_HOME, wx.WXK_END):
+                self.lista.atualizar(tudo=True)          # a linha em foco não muda sozinha
+            e.Skip()
+
+    def liberar(self):
+        if not self.IsEnabled():
+            self.Enable()
+
+    def ao_sair(self, e):
+        self.ao_fechar()
+        self.Destroy()
+
+
 class JanelaPrivada(wx.Frame):
     """Conversa privada com um usuário."""
 

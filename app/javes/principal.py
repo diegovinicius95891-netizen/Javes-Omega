@@ -106,6 +106,7 @@ COMANDOS = [
     ("&Canais", "", "banidos:canal", "Ba&nidos deste canal...", "", False),
     ("&Canais", "", "enviar_arquivo", "Env&iar arquivo...", "Shift+F5", False),
     ("&Canais", "", "baixar_arquivo", "&Baixar arquivo...", "Shift+F6", False),
+    ("&Canais", "", "transferencias", "Ver as &transferências de arquivos", "", False),
     ("&Canais", "", "excluir_arquivo", "Excluir arqui&vo", "Shift+Del", False),
     ("&Servidor", "", "online", "&Usuários online...", "Ctrl+Shift+U", False),
     ("&Servidor", "", "global", "Mensagem &global...", "Ctrl+Shift+E", False),
@@ -124,7 +125,7 @@ COMANDOS = [
     ("Transmitir (&Y)", "&Áudio do computador", "pc_tudo:1", "&Todos os programas, menos este, com o microfone", "", False),
     ("Transmitir (&Y)", "&Áudio do computador", "pc_tudo:0", "Todos os programas, menos este, &sem o microfone", "", False),
     ("Transmitir (&Y)", "&Áudio do computador", "pc_programa", "Um &programa aberto...", "", False),
-    ("Transmitir (&Y)", "", "transmitir", "&Arquivo do computador...", "Ctrl+S", False),
+    ("Transmitir (&Y)", "", "transmitir", "&Arquivo do computador, ou parar a transmissão", "Ctrl+S", False),
     ("Transmitir (&Y)", "", "pausar", "&Pausar ou retomar", "Ctrl+P", False),
     ("Transmitir (&Y)", "", "parar_transmissao", "Pa&rar a transmissão", "", False),
     ("Transmitir (&Y)", "", "ir_transmissao", "&Ir para a lista da transmissão", "", False),
@@ -210,6 +211,8 @@ class Principal(wx.Frame):
         self.recebidos = {}              # comando -> contas ou banidos que o servidor mandou
         self.fala.filtro = self.n.filtro = self.recebe
         self.privadas, self.partes = {}, {}
+        # número: dict; as que acabaram ficam até a última, para a barra não voltar
+        self.transferencias, self.janela_transf, self.transf_escondida = {}, None, False
         self.status_modo, self.ausente_auto = 0, False
         self.status_texto = cfg["status_msg"]
         self.ptt_apertado = self.ptt_ligado = False
@@ -674,6 +677,8 @@ class Principal(wx.Frame):
             self.tratar(msg)
         for j in list(self.privadas.values()):
             j.liberar()
+        if self.janela_transf:
+            self.janela_transf.liberar()
         self._verificar_ptt()
         if self.live:
             self.live.passo()
@@ -700,6 +705,8 @@ class Principal(wx.Frame):
         if self.grupo.pronta and self.na_frente() and self.passos % 15 == 0:
             self._oferecer_reinicio()
         self._volume_proprio()
+        if self.transferencias:
+            self._mostrar_transferencias()
         if self.live:
             self.lista_live.atualizar()
         if self.reconectar_em:
@@ -940,6 +947,13 @@ class Principal(wx.Frame):
         self.n.enableVoiceTransmission(False)
         self.n.canal_agc = None
         self.partes.clear()
+        for d in self.transferencias.values():
+            if d["andando"]:
+                d["andando"] = False
+                self.problema("A transferência de %s foi interrompida" % d["nome"])
+                if d["baixar"]:
+                    self._apagar_pedaco(d["caminho"])
+        self._mostrar_transferencias()
         for uid in set(self.conversas) | set(self.privadas):
             self._esquecer_conversa(uid, "Você desconectou, e as mensagens foram apagadas")
         self._zerar()
@@ -1132,8 +1146,8 @@ class Principal(wx.Frame):
         if len(js) == 1:
             self.problema("Só esta janela está aberta. Para sair do programa, use Alt F4")
             return
-        if (self.midia or self.gravando) and not D.confirmar(
-                self, "Esta janela está transmitindo ou gravando. Fechar mesmo assim?"):
+        if (self.midia or self.gravando or self._transferindo()) and not D.confirmar(
+                self, "Esta janela está transmitindo, gravando ou transferindo arquivos. Fechar mesmo assim?"):
             return
         js[(js.index(self) + 1) % len(js)].trazer()
         wx.CallAfter(self._encerrar)
@@ -1447,15 +1461,111 @@ class Principal(wx.Frame):
                 arquivo.szFileName, "adicionado por " + arquivo.szUsername if novo else "removido"), "arquivos")
 
     def _transferencia(self, t):
-        nome = t.szRemoteFileName
-        if t.nStatus == T.FileTransferStatus.FILETRANSFER_ACTIVE:
-            if t.nFileSize:
-                self.SetStatusText("%s: %d%%" % (nome, 100 * t.nTransferred // t.nFileSize))
-        elif t.nStatus == T.FileTransferStatus.FILETRANSFER_FINISHED:
+        nome, S = t.szRemoteFileName, T.FileTransferStatus
+        d = self.transferencias.get(t.nTransferID)
+        if not d and t.nStatus == S.FILETRANSFER_ACTIVE:
+            d = self.transferencias[t.nTransferID] = {
+                "nome": nome, "baixar": bool(t.bInbound), "caminho": t.szLocalFilePath, "inicio": time.monotonic(),
+                "total": 0, "feito": 0, "andando": True, "fim": ""}
+            self.transf_escondida = False
+        if d:
+            d["total"], d["feito"] = t.nFileSize, t.nTransferred
+            if t.nStatus in (S.FILETRANSFER_FINISHED, S.FILETRANSFER_ERROR):
+                d["andando"], d["fim"] = False, "concluído" if t.nStatus == S.FILETRANSFER_FINISHED else "falhou"
+        if t.nStatus == S.FILETRANSFER_ACTIVE:
+            self.SetStatusText("%s %s" % ("Baixando" if t.bInbound else "Enviando", nome))
+        elif t.nStatus == S.FILETRANSFER_FINISHED:
             self.avisar_evento("transferencia", "%s: %s" % (
                 nome, "baixado" if t.bInbound else "enviado"), "transferencia")
-        elif t.nStatus == T.FileTransferStatus.FILETRANSFER_ERROR:
+        elif t.nStatus == S.FILETRANSFER_ERROR:
             self.problema("A transferência de %s falhou" % nome)
+            if d and d["baixar"] and d["feito"]:
+                self._apagar_pedaco(d["caminho"])
+        self._mostrar_transferencias()
+
+    def _transferindo(self):
+        return any(d["andando"] for d in self.transferencias.values())
+
+    def _mostrar_transferencias(self, pedida=False):
+        """A janela só aparece se demorar mais de um segundo, e some quando tudo acaba."""
+        ts = self.transferencias
+        if not self._transferindo():
+            ts.clear()
+            if self.janela_transf:
+                self.janela_transf.Close()
+            return
+        if not self.janela_transf:
+            if not pedida and (self.transf_escondida or time.monotonic() - max(d["inicio"] for d in ts.values()) < 1):
+                return
+            self.transf_escondida = False
+            self.janela_transf = D.JanelaTransferencias(self, self._texto_transferencia, self.parar_transferencia,
+                                                        self._transf_fechou, self._encher_transferencias)
+            self._encher_transferencias()
+            if pedida or self.na_frente():
+                self.janela_transf.Show()
+            else:
+                self.janela_transf.ShowWithoutActivating()
+        self._encher_transferencias()
+
+    def _encher_transferencias(self):
+        ts, info = self.transferencias, T.FileTransfer()
+        for n, d in ts.items():              # o SDK só avisa o começo e o fim
+            if d["andando"] and T._GetFileTransferInfo(self.n._tt, n, T.byref(info)):
+                d["feito"] = info.nTransferred
+        total = sum(d["total"] for d in ts.values())
+        self.janela_transf.mostrar(list(ts), 100 * sum(d["feito"] for d in ts.values()) // total if total else 0)
+
+    def _transf_fechou(self):
+        self.janela_transf, self.transf_escondida = None, True
+
+    def _texto_transferencia(self, numero):
+        d = self.transferencias.get(numero)
+        if not d:
+            return ""
+        if not d["andando"]:
+            return "%s: %s" % (d["nome"], d["fim"])
+        texto = "%s %s: %d por cento, %s de %s" % (
+            "Baixando" if d["baixar"] else "Enviando", d["nome"], 100 * d["feito"] // d["total"] if d["total"] else 0,
+            tamanho_legivel(d["feito"]), tamanho_legivel(d["total"]))
+        por_segundo = d["feito"] / max(0.5, time.monotonic() - d["inicio"])
+        if por_segundo >= 1 and d["total"] > d["feito"]:
+            texto += ", faltam " + tempo((d["total"] - d["feito"]) / por_segundo)
+        return texto
+
+    def parar_transferencia(self, numero=None):
+        """Para uma, ou todas. O pedaço baixado é apagado; o que já tinha acabado fica."""
+        parados = []
+        for n, d in self.transferencias.items():
+            if d["andando"] and numero in (None, n):
+                T._CancelFileTransfer(self.n._tt, n)
+                d["andando"], d["fim"], d["total"] = False, "parado", d["feito"]
+                parados.append(d["nome"])
+                if d["baixar"]:
+                    self._apagar_pedaco(d["caminho"])
+        if parados:
+            self.opcao("%s: transferência parada" % parados[0] if len(parados) == 1 else
+                       "%d transferências paradas" % len(parados))
+        self._mostrar_transferencias()
+
+    def _apagar_pedaco(self, caminho, vezes=10):
+        # o SDK leva um instante para soltar o arquivo
+        try:
+            os.remove(caminho)
+        except FileNotFoundError:
+            pass
+        except OSError as erro:
+            if vezes:
+                wx.CallLater(300, self._apagar_pedaco, caminho, vezes - 1)
+            else:
+                logging.warning("Não apaguei o pedaço baixado: %s", erro)
+
+    def cmd_transferencias(self):
+        if not self._transferindo():
+            self.problema("Nenhum arquivo está sendo transferido")
+            return
+        self._mostrar_transferencias(True)
+        self.janela_transf.Raise()
+        self.janela_transf.lista.SetFocus()
 
     def arquivo_sel(self):
         if not self.exigir_canal():
@@ -2882,6 +2992,9 @@ class Principal(wx.Frame):
             self.comando(self.n.doRemoveChannel(c.nChannelID), "feito", "Canal excluído")
 
     def cmd_transmitir(self):
+        if self.midia:
+            self.parar_midia()
+            return
         if self.pode_transmitir() and self.escolher_midia():
             self.tocar_midia()
 
@@ -3112,7 +3225,7 @@ class Principal(wx.Frame):
     def _oferecer_reinicio(self, pedida=False):
         """Pergunta uma vez só, e nunca no meio de uma fala, transmissão ou janela aberta."""
         if not pedida and (self.grupo.pronta == self.cfg.get("_oferecida") or self.midia or self.gravando or
-                           self.ptt_ligado or not self.IsEnabled() or
+                           self._transferindo() or self.ptt_ligado or not self.IsEnabled() or
                            not self.IsActive()):
             return
         self.cfg["_oferecida"] = self.grupo.pronta
@@ -3128,7 +3241,10 @@ class Principal(wx.Frame):
         quantas = len(self.grupo.janelas)
         pergunta = "Sair do %s?" % NOME if quantas == 1 else \
             "Sair do %s e fechar as %d janelas do cliente?" % (NOME, quantas)
-        if e.CanVeto() and (self.cfg["confirmar_saida"] or quantas > 1) and not D.confirmar(self, pergunta):
+        transferindo = any(j._transferindo() for j in self.grupo.janelas)
+        if transferindo:
+            pergunta = "Há arquivos sendo transferidos, e eles vão parar. " + pergunta
+        if e.CanVeto() and (self.cfg["confirmar_saida"] or quantas > 1 or transferindo) and not D.confirmar(self, pergunta):
             e.Veto()
             return
         for j in [j for j in self.grupo.janelas if j is not self] + [self]:
