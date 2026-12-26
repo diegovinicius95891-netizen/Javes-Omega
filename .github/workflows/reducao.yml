@@ -1,0 +1,36 @@
+# Monta a redução de ruído forte e guarda no ramo "reducao". O programa baixa de lá, pelo número exato do commit,
+# que fica em app/javes/reducao.py. Só roda quando a parte dela muda no ramo de teste.
+name: Montar a redução forte
+on:
+  workflow_dispatch:
+  push:
+    branches: [teste]
+    paths: ["ferramentas/reducao/forte/**", "ferramentas/reducao/forte.sh"]
+permissions:
+  contents: write
+jobs:
+  montar:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    defaults: {run: {shell: bash}}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: rustup toolchain install 1.79.0 --profile minimal && rustup default 1.79.0
+      - run: mkdir -p /c/m && cd /c/m && "$GITHUB_WORKSPACE/ferramentas/reducao/forte.sh"
+      - name: Medir
+        run: |
+          python ferramentas/reducao/medir.py 'C:\m\pacote\ruido_forte.dll'
+          python ferramentas/reducao/medir.py "$(cygpath -w "$PWD/app/externos/ruido_leve.dll")"
+          ls -l /c/m/pacote /c/m/reducao-forte.zip
+      - name: Guardar no ramo reducao
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch -q origin reducao && git checkout -q -B reducao origin/reducao || { git checkout -q --orphan reducao && git rm -rqf .; }
+          cp /c/m/reducao-forte.zip .
+          echo "Redução de ruído forte do Javes_Ômega: DeepFilterNet 3, MIT ou Apache 2.0. Montada por ferramentas/reducao/forte.sh do ramo main." > LEIA-ME.txt
+          git add reducao-forte.zip LEIA-ME.txt
+          git commit -qm "Redução forte" && git push -q origin reducao
+          git rev-parse HEAD; sha256sum reducao-forte.zip

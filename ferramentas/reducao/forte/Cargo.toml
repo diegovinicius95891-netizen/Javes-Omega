@@ -1,0 +1,12 @@
+[package]
+name = "forte"
+version = "1.0.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+deep_filter = { path = "../libDF", default-features = false, features = ["tract", "default-model"] }
+ndarray = "^0.15"
