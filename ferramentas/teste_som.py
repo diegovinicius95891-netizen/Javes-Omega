@@ -105,22 +105,28 @@ from javes import pastas, sdk  # noqa: E402
 pastas.preparar()
 if not pastas.achar_sdk():
     sdk.instalar(lambda por: None)
-subprocess.Popen([sys.executable, "-X", "utf8", os.path.join(os.path.dirname(os.path.abspath(__file__)), "fechar_avisos.py"), "40"])
 from javes.config import Config  # noqa: E402
 from javes.nucleo import Nucleo, T  # noqa: E402
 
+import faulthandler  # noqa: E402
+
+faulthandler.dump_traceback_later(150, exit=True)
+subprocess.run(["powershell", "-NoProfile", "-Command", "Get-Process python,nvda -ErrorAction SilentlyContinue | "
+                "Where-Object Id -ne %d | Where-Object CommandLine -notlike '*fechar_avisos*' | Stop-Process -Force" % os.getpid()], timeout=30)
+subprocess.Popen([sys.executable, "-X", "utf8", os.path.join(os.path.dirname(os.path.abspath(__file__)), "fechar_avisos.py"), "40"])
+print("abrindo o SDK", flush=True)
 nucleo = Nucleo(Config())
-print("ao abrir:", nucleo.iniciar_som(), nucleo.entrada and nucleo.entrada.szDeviceName)
+print("ao abrir:", nucleo.iniciar_som(), nucleo.entrada and nucleo.entrada.szDeviceName, flush=True)
 aparelho = subprocess.run(["powershell", "-NoProfile", "-Command",
                            "(Get-PnpDevice -Class MEDIA | Where-Object FriendlyName -like '*VB*').InstanceId"],
-                          capture_output=True, text=True).stdout.split("\n")[0].strip()
-print("aparelho:", aparelho)
+                          capture_output=True, text=True, timeout=60).stdout.split("\n")[0].strip()
+print("aparelho:", aparelho, flush=True)
 E = T.ClientEvent
 
 
 def mudar(comando):
-    print(subprocess.run(["pnputil", comando, aparelho], capture_output=True, text=True).stdout.strip()[-120:])
-    vistos, fim = [], time.time() + 6
+    subprocess.Popen(["pnputil", comando, aparelho])             # sem esperar: ele só volta quando o som solta a placa
+    vistos, fim = [], time.time() + 12
     while time.time() < fim:
         m = nucleo.getMessage(100)
         if m.nClientEvent in (E.CLIENTEVENT_SOUNDDEVICE_ADDED, E.CLIENTEVENT_SOUNDDEVICE_REMOVED, E.CLIENTEVENT_SOUNDDEVICE_UNPLUGGED):
