@@ -16,6 +16,7 @@ from datetime import datetime
 import wx
 
 from . import NOME, VERSAO, admin, atualizador, captura, dialogos as D, forum, historico, live, pastas, reducao, ttfile
+from .acessivel import NomesInteiros
 from .config import CATEGORIA_DO_EVENTO, PASTA
 from .fala import Fala
 from .modificador import ErroVoz, Gravacao, predefinicoes, vozes
@@ -344,6 +345,7 @@ class Principal(wx.Frame):
         self.nivel.Bind(wx.EVT_SLIDER, lambda e: self._mudou_nivel("nivel_voz", self.nivel))
         self.arvore.Bind(wx.EVT_TREE_ITEM_ACTIVATED, self.ao_ativar)
         self._resto = None                       # o relógio que lê o fim de um tópico grande
+        self.nomes = NomesInteiros(self.arvore)
         self.arvore.Bind(wx.EVT_TREE_SEL_CHANGED, self.ao_focar_item)
         self.arvore.Bind(wx.EVT_SET_FOCUS, self.ao_focar_item)
         self.arvore.Bind(wx.EVT_CONTEXT_MENU, self.ao_menu_contexto)
@@ -541,6 +543,7 @@ class Principal(wx.Frame):
 
     # ================================================================ árvore
     def raiz_vazia(self):
+        self.nomes.tirar_todos()
         self.arvore.DeleteAllItems()
         self.itens = {}
         self.arvore.SelectItem(self.arvore.AddRoot("Desconectado"))
@@ -554,10 +557,19 @@ class Principal(wx.Frame):
         corte = corte if corte > 0 else CABE_NA_ARVORE
         return texto[:corte], texto[corte:].strip()
 
+    def _nomear(self, chave):
+        """O item mostra o que cabe, e o leitor de telas recebe o texto inteiro."""
+        if self._na_arvore(chave)[1]:
+            self.nomes.por(self.itens[chave], self.texto_item(chave))
+        else:
+            self.nomes.tirar(self.itens[chave])
+
     def ao_focar_item(self, e):
-        """Lê o fim do tópico que não coube, depois que o leitor falar o item."""
+        """Se o Windows não aceitou o nome inteiro, fala o fim do tópico depois que o leitor ler o item."""
         e.Skip()
         chave = self.selecionado()
+        if self.itens.get(chave) and self.nomes.tem(self.itens[chave]):
+            return
         if chave[0] != "c" or chave[1] not in self.canais or not self._na_arvore(chave)[1]:
             return
 
@@ -626,8 +638,10 @@ class Principal(wx.Frame):
         pai = self.canais[ident].nParentID if tipo == "c" else self.usuarios[ident].nChannelID
         if not pai:
             if tipo == "c":
+                self.nomes.tirar_todos()
                 self.arvore.DeleteAllItems()
                 self.itens = {chave: self.arvore.AddRoot(self._na_arvore(chave)[0], data=chave)}
+                self._nomear(chave)
                 self.arvore.SelectItem(self.itens[chave])
             return
         item_pai = self.itens.get(("c", pai))
@@ -639,6 +653,7 @@ class Principal(wx.Frame):
             posicao += 1
             filho, cookie = self.arvore.GetNextChild(item_pai, cookie)
         self.itens[chave] = self.arvore.InsertItem(item_pai, posicao, self._na_arvore(chave)[0], data=chave)
+        self._nomear(chave)
         if tipo == "u":
             self.atualizar_item(("c", pai))
         if self.cfg["expandir_canais"] or pai == self.n.getRootChannelID() or pai == self.meu_canal:
@@ -654,11 +669,13 @@ class Principal(wx.Frame):
             if not vizinho.IsOk():
                 vizinho = self.arvore.GetPrevSibling(item)
             self.arvore.SelectItem(vizinho if vizinho.IsOk() else pai)
+        self.nomes.tirar(item)
         self.arvore.Delete(item)
 
     def atualizar_item(self, chave):
         item = self.itens.get(chave)
         if item:
+            self._nomear(chave)
             texto = self._na_arvore(chave)[0]
             if texto != self.arvore.GetItemText(item):   # evita o leitor de tela repetir
                 self.arvore.SetItemText(item, texto)
@@ -1222,6 +1239,7 @@ class Principal(wx.Frame):
         item = self.itens.get(chave)
         if item and not self.arvore.ItemHasChildren(item) and self.arvore.GetItemParent(item).IsOk() \
                 and self.arvore.GetSelection() != item:
+            self.nomes.tirar(self.itens[chave])
             self.arvore.Delete(self.itens.pop(chave))
 
     def _ajustar_ao_canal(self, canal):

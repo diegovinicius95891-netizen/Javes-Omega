@@ -77,3 +77,16 @@ jobs:
           python-version: "3.12"
       - uses: LABSN/sound-ci-helpers@v1          # uma placa de som virtual, só para este teste
       - run: python -X utf8 -u ferramentas/teste_som.py
+  nvda:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install --only-binary=:all: wxPython==4.4.0
+      - uses: LABSN/sound-ci-helpers@v1
+      - run: python -X utf8 -u ferramentas/teste_nvda.py
