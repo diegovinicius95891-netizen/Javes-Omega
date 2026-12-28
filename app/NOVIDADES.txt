@@ -3,6 +3,11 @@ JAVES_ÔMEGA 1.12.1
 O TÓPICO INTEIRO VEM ANTES DA POSIÇÃO
 O leitor de telas agora lê o tópico grande de uma vez só, sem corte, e só depois fala a posição e o nível.
 
+AVISO DE MICROFONE E SAÍDA DE SOM NOVOS
+Ao conectar um microfone, um fone ou uma caixa de som, o programa atualiza a lista sozinho e avisa o nome. Se o Windows já passou a usar o aparelho, o aviso diz que ele está em uso. Ao desconectar, também avisa, e diz qual ficou no lugar.
+Se o microfone que você escolheu nas Preferências volta, o programa volta a usar ele sozinho.
+Em Preferências, guia Sistema de som, o botão Atualizar os dispositivos de som agora faz isso na hora e fala quantos encontrou. O aviso pode ser desligado na guia Fala.
+
 JAVES_ÔMEGA 1.12.0
 
 TÓPICOS POR INTEIRO

@@ -23,6 +23,7 @@ EVENTOS = [
     ("transferencia", "Transferência de arquivo concluída"),
     ("modo_pergunta", "Usuário ativou o modo de pergunta"),
     ("transmissao", "Início e fim da transmissão de voz"),
+    ("aparelhos", "Microfone ou saída de som conectados ou desconectados"),
     ("opcoes", "Opções ligadas e desligadas"),
 ]
 

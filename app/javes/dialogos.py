@@ -1229,7 +1229,7 @@ class Preferencias(wx.Dialog):
         self.saida = f.escolha("Dispositivo de saí&da:", [])
         self.listar_dispositivos(self.cfg["entrada_uid"], self.cfg["saida_uid"])
         self.sistema.Bind(wx.EVT_CHOICE, lambda e: self.listar_dispositivos())
-        f.botao("&Atualizar a lista de dispositivos", self.atualizar_dispositivos)
+        f.botao("&Atualizar os dispositivos de som agora", self.atualizar_dispositivos)
         self.botao_teste = f.botao("&Testar: ouvir o meu microfone", self.testar)
         self._caixa(f, "cancelar_eco", "Cancelamento de &eco")
         self._caixa(f, "ganho_automatico", "Ganho automático do &microfone")
@@ -1261,7 +1261,17 @@ class Preferencias(wx.Dialog):
     def atualizar_dispositivos(self):
         self.parar_teste()
         # reabre os aparelhos, porque reiniciar o sistema de som fecha os que estavam abertos
+        antes = set(self.uids_e + self.uids_s)
         self.n.iniciar_som()
+        self.relistar()
+        novos = [e.GetString(n) for e, uids in ((self.entrada, self.uids_e), (self.saida, self.uids_s))
+                 for n, uid in enumerate(uids) if uid not in antes]
+        quantos = [sum(not s.startswith("Dispositivo salvo") for s in e.GetStrings()) - 1 for e in (self.entrada, self.saida)]
+        self.Parent.fala.dizer("Atualizado. Microfones: %d. Saídas: %d%s" % (
+            *quantos, ". Novos: " + ", ".join(novos) if novos else ""), True)
+
+    def relistar(self):
+        """A lista mudou, e o que estava escolhido continua."""
         self.listar_dispositivos(self.uids_e[self.entrada.Selection], self.uids_s[self.saida.Selection])
 
     def _aparelho(self, uids, escolha, entrada):

@@ -41,6 +41,9 @@ Fechar volta à voz normal e tira a lista. O programa sempre abre com a voz norm
 Funciona com a tecla de falar e com a ativação por voz. O ganho do microfone, a redução de ruído e o ganho automático continuam valendo. O cancelamento de eco não vale para a voz mudada.
 Para abrir com uma tecla, escolha uma em Preferências, guia Atalhos.
 
+MICROFONE E SAÍDA DE SOM NOVOS
+Ao conectar ou desconectar um microfone, fone ou caixa de som, o programa atualiza a lista sozinho, em um ou dois segundos, e avisa o nome. O som pode falhar por um instante nessa hora. Se o aparelho não entrou em uso sozinho, escolha em Preferências, F4, guia Sistema de som. Ali também há o botão Atualizar os dispositivos de som agora. O aviso falado pode ser desligado na guia Fala.
+
 QUALIDADE DO MICROFONE
 Control Shift Q abre a janela. Ela também está no menu Cliente, Configuração de som, e em Preferências, guia Sistema de som. O que você escolhe vale na hora e fica guardado. Tudo começa desligado.
 Redução de ruído tem quatro opções. Desligada. Simples, a do próprio TeamTalk. Leve, a RNNoise, que tira bem mais barulho e serve para qualquer computador. Forte, a DeepFilterNet, que tira ainda mais, principalmente teclado e barulho que muda, e pede um computador melhor.

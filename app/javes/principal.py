@@ -170,6 +170,28 @@ def _resumo_np(nomes):
     return "Você recebeu %d mensagens privadas: %s" % (len(nomes), ", ".join(partes))
 
 
+def texto_aparelhos(mudaram, antes, entrada, saida):
+    """O aviso de som conectado ou desconectado. mudaram: {id: (nome, se chegou)}; antes: os ids em uso até agora."""
+    partes, escolher = [], False
+    for uid, (nome, chegou) in sorted(mudaram.items(), key=lambda i: (not i[1][1], not i[0].startswith("{0.0.1"))):
+        mic = uid.startswith("{0.0.1")           # assim começam os de gravação no Windows
+        uso = entrada if mic else saida
+        # fora do WASAPI o id é outro, e o WinMM corta o nome em 31 letras
+        em_uso = bool(uso and (uso.szDeviceID == uid or uso.szDeviceName and nome.startswith(uso.szDeviceName[:31])))
+        if chegou:
+            partes.append("%s: %s%s" % ("Novo microfone conectado" if mic else "Nova saída de som conectada", nome,
+                                        ", já em uso" if em_uso else ""))
+            escolher = escolher or not em_uso
+        else:
+            texto = "%s: %s" % ("Microfone desconectado" if mic else "Saída de som desconectada", nome)
+            if uso and uid == antes[0 if mic else 1] and not em_uso:
+                texto += ". Agora uso %s" % uso.szDeviceName
+            partes.append(texto)
+    if escolher:
+        partes.append("Para escolher, abra as Preferências com F4, guia Sistema de som")
+    return ". ".join(partes)
+
+
 class Grupo:
     """O que as janelas do cliente dividem. Só uma aparece por vez, e só ela usa o microfone."""
 
@@ -203,6 +225,8 @@ class Principal(wx.Frame):
         self.midia = None                # {"tipo", "titulo", "endereco", "pausado", "duracao", "posicao"}
         self.ao_vivo = None              # captura.AoVivo, quando a transmissão é do computador
         self.programas, self.programa_escolhido = [], 0
+        self.aparelhos, self.som_prazo = {}, 0       # o que foi conectado ou tirado, e quando refazer a lista
+        self.preferencias = None         # a janela de Preferências, enquanto está aberta
         self.mic_tx = None               # True aberto, False fechado, None como a pessoa deixou
         self.preparando = False
         self.live, self.tocador_live = None, Tocador(self.n)      # live.Sessao, enquanto conectado
@@ -730,6 +754,8 @@ class Principal(wx.Frame):
         if self.janela_transf:
             self.janela_transf.liberar()
         self._verificar_ptt()
+        if self.som_prazo and time.monotonic() > self.som_prazo:
+            self._atualizar_aparelhos()
         if self.live:
             self.live.passo()
         if self.n.modificador and self.n.modificador.erro():
@@ -935,8 +961,9 @@ class Principal(wx.Frame):
                    E.CLIENTEVENT_SOUNDDEVICE_NEW_DEFAULT_OUTPUT_COMDEVICE):
             self._som_mudou()
         elif e == E.CLIENTEVENT_SOUNDDEVICE_UNPLUGGED:
-            self.registrar("Dispositivo de som desconectado: %s" % m.sounddevice.szDeviceName)
-            self._som_mudou(True)
+            self._aparelho_mudou(m.sounddevice, False)
+        elif e in (E.CLIENTEVENT_SOUNDDEVICE_ADDED, E.CLIENTEVENT_SOUNDDEVICE_REMOVED):
+            self._aparelho_mudou(m.sounddevice, e == E.CLIENTEVENT_SOUNDDEVICE_ADDED)
         elif e == E.CLIENTEVENT_LOCAL_MEDIAFILE and m.nSource == self.tocador_live.numero:
             self.tocador_live.mudou(m.mediafileinfo.nStatus)
         elif e == E.CLIENTEVENT_LOCAL_MEDIAFILE and m.nSource == self.tocador_teste.numero:
@@ -945,8 +972,25 @@ class Principal(wx.Frame):
             self.n.modificador.pular(m.audioinputprogress.uQueueMSec - 60)
 
     def _som_mudou(self, forcar=False):
+        """Um fone com microfone gera vários avisos de uma vez. Espera acabar, e atualiza uma vez só."""
         if forcar or not self.cfg["entrada_uid"] or not self.cfg["saida_uid"]:
-            wx.CallAfter(self.reiniciar_som)
+            self.som_prazo = time.monotonic() + 1.5
+
+    def _aparelho_mudou(self, aparelho, chegou):
+        self.aparelhos[aparelho.szDeviceID] = aparelho.szDeviceName, chegou
+        self._som_mudou(True)
+
+    def _atualizar_aparelhos(self):
+        """Refaz a lista de dispositivos, inclusive a das Preferências abertas, e conta o que mudou."""
+        self.som_prazo, mudaram, self.aparelhos = 0, self.aparelhos, {}
+        antes = [a and (a.szDeviceID or a.szDeviceName) for a in (self.n.entrada, self.n.saida)]
+        if self.preferencias:
+            self.preferencias.parar_teste()
+        self.reiniciar_som()
+        if self.preferencias:
+            self.preferencias.relistar()
+        if mudaram and self is self.grupo.atual:
+            self.avisar_evento("aparelhos", texto_aparelhos(mudaram, antes, self.n.entrada, self.n.saida))
 
     def reiniciar_som(self):
         for erro in self.n.iniciar_som():
@@ -2484,8 +2528,12 @@ class Principal(wx.Frame):
         antes = {k: self.cfg[k] for k in som + ("apelido", "status_msg", "genero", "atalhos", "volume_midia_inicial")}
         comandos = [(c[2], (c[1] + ": " + c[3] if c[1] else c[3]).replace("&", "").rstrip("."), c[4]) for c in COMANDOS]
         with D.Preferencias(self, self.cfg, self.n, comandos) as d:
-            if d.ShowModal() != wx.ID_OK:
-                return
+            self.preferencias = d
+            try:
+                if d.ShowModal() != wx.ID_OK:
+                    return
+            finally:
+                self.preferencias = None
         self.cfg.salvar()
         for j in self.grupo.janelas:
             j._aplicar_preferencias(antes, som)

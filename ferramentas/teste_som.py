@@ -99,6 +99,44 @@ print("picos:", [round(v, 2) for v in picos])
 ok("o volume maior aumenta sem estourar", picos[0] > 0.15 and picos[1] > 2 * picos[0] and picos[1] <= 0.86)
 vivo.fechar()
 ok("fecha tudo", not any(linha.is_alive() for linha in sem._linhas))
+# a placa virtual é tirada e devolvida, e o SDK precisa contar as duas coisas
+from javes import pastas, sdk  # noqa: E402
+
+pastas.preparar()
+if not pastas.achar_sdk():
+    sdk.instalar(lambda por: None)
+subprocess.Popen([sys.executable, "-X", "utf8", os.path.join(os.path.dirname(os.path.abspath(__file__)), "fechar_avisos.py"), "40"])
+from javes.config import Config  # noqa: E402
+from javes.nucleo import Nucleo, T  # noqa: E402
+
+nucleo = Nucleo(Config())
+print("ao abrir:", nucleo.iniciar_som(), nucleo.entrada and nucleo.entrada.szDeviceName)
+aparelho = subprocess.run(["powershell", "-NoProfile", "-Command",
+                           "(Get-PnpDevice -Class MEDIA | Where-Object FriendlyName -like '*VB*').InstanceId"],
+                          capture_output=True, text=True).stdout.split("\n")[0].strip()
+print("aparelho:", aparelho)
+E = T.ClientEvent
+
+
+def mudar(comando):
+    print(subprocess.run(["pnputil", comando, aparelho], capture_output=True, text=True).stdout.strip()[-120:])
+    vistos, fim = [], time.time() + 6
+    while time.time() < fim:
+        m = nucleo.getMessage(100)
+        if m.nClientEvent in (E.CLIENTEVENT_SOUNDDEVICE_ADDED, E.CLIENTEVENT_SOUNDDEVICE_REMOVED, E.CLIENTEVENT_SOUNDDEVICE_UNPLUGGED):
+            vistos.append((m.nClientEvent, m.sounddevice.szDeviceName, m.sounddevice.szDeviceID))
+    print(vistos, flush=True)
+    return vistos
+
+
+tirou = mudar("/disable-device")
+ok("avisa o que saiu", any(v[2].startswith("{0.0.1") for v in tirou) and any(v[2].startswith("{0.0.0") for v in tirou))
+nucleo.iniciar_som()
+ok("sem a placa, a lista fica vazia", not nucleo.dispositivos() and not nucleo.entrada)
+chegou = [v for v in mudar("/enable-device") if v[0] == E.CLIENTEVENT_SOUNDDEVICE_ADDED]
+ok("avisa o que chegou, com o nome", any(v[2].startswith("{0.0.1") and "CABLE" in v[1] for v in chegou))
+nucleo.iniciar_som()
+ok("o aparelho novo já fica em uso", bool(nucleo.entrada) and nucleo.entrada.szDeviceID in [v[2] for v in chegou])
 subprocess.run(["taskkill", "/f", "/im", "nvda.exe"], stdout=subprocess.DEVNULL)
 sys.stdout.flush()
 os._exit(1 if falhas else 0)
