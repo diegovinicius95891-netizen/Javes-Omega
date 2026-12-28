@@ -28,6 +28,7 @@ MODO = 0xFF
 GENEROS = (0x0, 0x100, 0x1000)                 # masculino, feminino, neutro
 GENERO_MASCARA = 0x1100
 GENERO_ESCRITO = {1: ("masculino", "feminino", "neutro"), 2: ("\U0001F468", "\U0001F469", "neutro")}
+CABE_NA_ARVORE = 240
 TODOS = 0xFFF                                  # TT_CLASSROOM_FREEFORALL
 TX_MIDIA, MIDIA_PAUSADA = 0x800, 0x2000        # STATUSMODE_* de common.h
 
@@ -342,6 +343,9 @@ class Principal(wx.Frame):
         self.microfone.Bind(wx.EVT_SLIDER, lambda e: self._mudou_nivel("microfone", self.microfone))
         self.nivel.Bind(wx.EVT_SLIDER, lambda e: self._mudou_nivel("nivel_voz", self.nivel))
         self.arvore.Bind(wx.EVT_TREE_ITEM_ACTIVATED, self.ao_ativar)
+        self._resto = None                       # o relógio que lê o fim de um tópico grande
+        self.arvore.Bind(wx.EVT_TREE_SEL_CHANGED, self.ao_focar_item)
+        self.arvore.Bind(wx.EVT_SET_FOCUS, self.ao_focar_item)
         self.arvore.Bind(wx.EVT_CONTEXT_MENU, self.ao_menu_contexto)
         self.raiz_vazia()
 
@@ -380,7 +384,7 @@ class Principal(wx.Frame):
         f.botao("Pa&rar", lambda: self.parar_midia())
         self.midia_info = f.texto("&Informações da mídia:", "Nenhuma mídia tocando", leitura=True)
         self.midia_posicao = f.nivel("&Posição, em por cento:", 0)
-        self.midia_volume = f.nivel("&Volume da transmissão na sala (100 é o som original):", self.cfg["midia_volume"])
+        self.midia_volume = f.nivel("&Volume da transmissão na sala (50 é o som original):", self.cfg["midia_volume"])
         self.midia_volume_eu = f.nivel("Volume da transmissão para &mim (50 é o normal):", self.cfg["volume_midia_inicial"])
         self.midia_repetir = f.caixa("Repe&tir ao terminar", self.cfg["midia_repetir"])
         p.SetSizer(f.s)
@@ -541,6 +545,31 @@ class Principal(wx.Frame):
         self.itens = {}
         self.arvore.SelectItem(self.arvore.AddRoot("Desconectado"))
 
+    def _na_arvore(self, chave):
+        """(o que cabe no item, o resto). O leitor de telas só lê os primeiros 260 caracteres de um item."""
+        texto = self.texto_item(chave)
+        if len(texto) <= CABE_NA_ARVORE:
+            return texto, ""
+        corte = texto.rfind(" ", CABE_NA_ARVORE - 60, CABE_NA_ARVORE + 1)
+        corte = corte if corte > 0 else CABE_NA_ARVORE
+        return texto[:corte], texto[corte:].strip()
+
+    def ao_focar_item(self, e):
+        """Lê o fim do tópico que não coube, depois que o leitor falar o item."""
+        e.Skip()
+        chave = self.selecionado()
+        if chave[0] != "c" or chave[1] not in self.canais or not self._na_arvore(chave)[1]:
+            return
+
+        def falar():
+            if self and self.arvore.HasFocus() and self.selecionado() == chave and chave[1] in self.canais:
+                resto = self._na_arvore(chave)[1]
+                if resto:
+                    self.fala.dizer(resto)
+        if self._resto:
+            self._resto.Stop()
+        self._resto = wx.CallLater(300, falar)
+
     def texto_item(self, chave):
         tipo, ident = chave
         if tipo == "c":
@@ -553,7 +582,7 @@ class Principal(wx.Frame):
             if c.bPassword:
                 texto += ", protegido por senha"
             if self.cfg["mostrar_topico"] and c.szTopic:
-                texto += ", tópico: " + c.szTopic
+                texto += ", tópico: " + " ".join(c.szTopic.split())
             return texto
         u = self.usuarios[ident]
         partes = [self.nome(u)]
@@ -598,7 +627,7 @@ class Principal(wx.Frame):
         if not pai:
             if tipo == "c":
                 self.arvore.DeleteAllItems()
-                self.itens = {chave: self.arvore.AddRoot(self.texto_item(chave), data=chave)}
+                self.itens = {chave: self.arvore.AddRoot(self._na_arvore(chave)[0], data=chave)}
                 self.arvore.SelectItem(self.itens[chave])
             return
         item_pai = self.itens.get(("c", pai))
@@ -609,7 +638,7 @@ class Principal(wx.Frame):
         while filho.IsOk() and self._ordem(self.arvore.GetItemData(filho)) < ordem:
             posicao += 1
             filho, cookie = self.arvore.GetNextChild(item_pai, cookie)
-        self.itens[chave] = self.arvore.InsertItem(item_pai, posicao, self.texto_item(chave), data=chave)
+        self.itens[chave] = self.arvore.InsertItem(item_pai, posicao, self._na_arvore(chave)[0], data=chave)
         if tipo == "u":
             self.atualizar_item(("c", pai))
         if self.cfg["expandir_canais"] or pai == self.n.getRootChannelID() or pai == self.meu_canal:
@@ -630,7 +659,7 @@ class Principal(wx.Frame):
     def atualizar_item(self, chave):
         item = self.itens.get(chave)
         if item:
-            texto = self.texto_item(chave)
+            texto = self._na_arvore(chave)[0]
             if texto != self.arvore.GetItemText(item):   # evita o leitor de tela repetir
                 self.arvore.SetItemText(item, texto)
 
@@ -1622,7 +1651,7 @@ class Principal(wx.Frame):
         if not self.pode_transmitir():
             return False
         self.parar_midia(avisar=False)
-        if not self.n.transmitir(endereco, self.midia_volume.Value):
+        if not self.n.transmitir(endereco, 50 if tipo == "pc" else self.midia_volume.Value):   # ali o AoVivo dá o volume
             logging.error("O SDK recusou transmitir %s (%s)", endereco, tipo)
             self.problema("Não consegui transmitir %s" % titulo)
             return False
@@ -1676,7 +1705,7 @@ class Principal(wx.Frame):
             self.problema("Erro ao transmitir a mídia")
         elif info.nStatus == M.MFS_FINISHED:
             if ao_vivo:      # não deveria acabar; recomeça com a mesma fonte
-                self.n.transmitir(self.midia["endereco"], self.midia_volume.Value)
+                self.n.transmitir(self.midia["endereco"], 50)
                 return
             repetir, atual = self.cfg["midia_repetir"], dict(self.midia)
             self.parar_midia(avisar=not repetir)
@@ -1692,7 +1721,9 @@ class Principal(wx.Frame):
             linhas = ["titulo", "volume", "volume_eu", "microfone"]
             if self.midia["tipo"] == "pc":
                 linhas.insert(1, "enviar")
-                if self.midia.get("programa"):
+                if not self.midia.get("programa"):
+                    linhas.append("sem_leitor")
+                else:
                     linhas += ["programa", "trocar", "atualizar"]
             else:
                 linhas.insert(1, "tempo")
@@ -1907,7 +1938,7 @@ class Principal(wx.Frame):
             return ("Tempo: %s de %s. Seta esquerda ou direita volta ou avança 10 segundos, com Control 1 minuto"
                     % (tempo(m["posicao"] // 1000), tempo(m["duracao"] // 1000)))
         if linha == "volume":
-            return ("Volume na sala: %d por cento, e 100 é o som original. Seta esquerda diminui, seta direita aumenta"
+            return ("Volume na sala: %d por cento, e 50 é o som original. Seta esquerda diminui, seta direita aumenta"
                     % self.midia_volume.Value)
         if linha == "volume_eu":
             if m["tipo"] == "pc":
@@ -1916,6 +1947,9 @@ class Principal(wx.Frame):
                     % self.midia_volume_eu.Value)
         if linha == "microfone":
             return "Microfone: %s. Seta esquerda fecha, seta direita abre" % self._texto_microfone()
+        if linha == "sem_leitor":
+            return "Retirar o leitor de telas da transmissão: %s. Seta esquerda ou direita muda" % (
+                "ligado" if self.cfg["pc_sem_leitor"] else "desligado")
         if linha == "programa":
             nome = self.programas[self.programa_escolhido][1] if self.programas else "nenhum programa aberto"
             return "Escolher outro programa: %s. Seta esquerda ou direita escolhe" % nome
@@ -1953,6 +1987,8 @@ class Principal(wx.Frame):
             self._responder_lista("%d por cento para mim" % self.midia_volume_eu.Value)
         elif linha == "microfone":
             self.abrir_microfone(sentido > 0)
+        elif linha == "sem_leitor":
+            self.tirar_leitor(not self.cfg["pc_sem_leitor"])
         elif linha == "programa" and self.programas:
             self.programa_escolhido = (self.programa_escolhido + sentido) % len(self.programas)
             self._responder_lista(self.programas[self.programa_escolhido][1])
@@ -1969,6 +2005,8 @@ class Principal(wx.Frame):
             self.abrir_microfone(self.mic_tx is not True)
         elif linha == "enviar":
             self.enviar_pc_por(not self._pc_no_microfone())
+        elif linha == "sem_leitor":
+            self.tirar_leitor(not self.cfg["pc_sem_leitor"])
         elif linha == "atualizar":
             self.listar_programas()
             self._responder_lista("%d programas" % len(self.programas))
@@ -2037,7 +2075,7 @@ class Principal(wx.Frame):
         if no_microfone and not self.n.pode(R.USERRIGHT_TRANSMIT_VOICE):
             no_microfone = False
         if not no_microfone:
-            vivo = captura.AoVivo(fonte)
+            vivo = captura.AoVivo(fonte, ganho_da_sala(self.midia_volume.Value))
             if not self.iniciar_midia("pc", vivo.endereco, titulo):
                 vivo.soltar()
                 return False
@@ -2073,8 +2111,36 @@ class Principal(wx.Frame):
         self._mostrar_midia()
         self._responder_lista("Pelo microfone" if no_microfone else "Pela mídia")
 
+    def _fonte_tudo(self):
+        return captura.FonteSemLeitor if self.cfg["pc_sem_leitor"] else captura.FonteTudo
+
+    def _titulo_tudo(self):
+        return "todos os programas, menos este" + (" e o leitor de telas" if self.cfg["pc_sem_leitor"] else "")
+
     def cmd_pc_tudo(self, microfone):
-        self._transmitir_fonte(captura.FonteTudo, "todos os programas, menos este", microfone == "1")
+        self._transmitir_fonte(self._fonte_tudo(), self._titulo_tudo(), microfone == "1")
+
+    def tirar_leitor(self, tirar):
+        """Troca a captura sem parar a transmissão. Se a nova não abrir, a antiga continua."""
+        if self.preparando or not self.ao_vivo:
+            return
+        antes, self.cfg["pc_sem_leitor"], self.preparando = self.cfg["pc_sem_leitor"], tirar, True
+
+        def pronta(fonte, erro):
+            self.preparando = False
+            if erro or not self.ao_vivo or self.midia.get("programa"):
+                if fonte:
+                    fonte.fechar()
+                if erro:
+                    self.cfg["pc_sem_leitor"] = antes
+                    self.problema("Não consegui mudar: " + erro)
+                    self.transmissao.atualizar(tudo=True)
+                return
+            self.ao_vivo.trocar(fonte)
+            self.midia["titulo"] = self._titulo_tudo()
+            self._mostrar_midia()
+            self._responder_lista("Leitor de telas fora da transmissão" if tirar else "Leitor de telas na transmissão")
+        self._em_fundo(self._fonte_tudo(), pronta)
 
     def cmd_pc_programa(self):
         if not self.pode_transmitir():
@@ -2356,6 +2422,8 @@ class Principal(wx.Frame):
         self.cfg["midia_volume"] = self.midia_volume.Value
         if self._pc_no_microfone():
             self._aplicar_voz()
+        elif self.midia and self.midia["tipo"] == "pc":
+            self.ao_vivo.volume.valor = ganho_da_sala(self.midia_volume.Value)
         elif self.midia:
             self.n.atualizar_transmissao(self.midia_volume.Value, self.midia["pausado"], IGNORAR)
             self._volume_proprio()

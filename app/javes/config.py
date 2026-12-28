@@ -29,7 +29,7 @@ CATEGORIA_DO_EVENTO = {
 }
 
 PADRAO = {
-    "versao_config": 4,
+    "versao_config": 5,
     # Geral
     "apelido": "Sem nome",
     "genero": 2,                  # 0 masculino, 1 feminino, 2 neutro
@@ -100,7 +100,7 @@ PADRAO = {
     "normal_receber": [c for c, _ in CATEGORIAS],
     # Mídia e gravação
     "midia_arquivo": "",
-    "midia_volume": 100,          # para a sala; 100 é o som original
+    "midia_volume": 50,           # para a sala; 50 é o som original
     "midia_repetir": False,
     "live_ultima": "",            # Javes Live: o código da última live
     "live_voz": "pt-BR-AntonioNeural",
@@ -108,6 +108,7 @@ PADRAO = {
     "live_velocidade": 0,         # em por cento, de -50 a 100
     "live_autores": [],           # bloqueados, em minúsculas e sem @
     "live_expressoes": [],        # bloqueadas, em minúsculas
+    "pc_sem_leitor": False,       # tira o leitor de telas de "todos os programas"
     "pc_por_microfone": True,     # o áudio do computador sai junto com a voz, e não na mídia
     "clube_email": "",
     "clube_senha": "",            # só se a pessoa quiser continuar conectada; vai protegida pelo Windows
@@ -225,11 +226,13 @@ class Config(dict):
         if lido.get("versao_config", 1) < 3:
             # até a 1.5 o 50 era o original e o resto só distorcia; e mexer na voz de alguém
             # prendia junto o volume da mídia dessa pessoa
-            self["midia_volume"] = min(100, 2 * self["midia_volume"]) if "midia_volume" in lido else 100
+            self["midia_volume"] = min(50, self["midia_volume"])
             self["volumes_usuarios"] = {c: [v[0], None if v[1] == 50 else v[1], *v[2:]]
                                         for c, v in self["volumes_usuarios"].items()}
         if lido.get("versao_config", 1) < 4 and lido.get("reduzir_ruido") is True:
             self["reducao"] = self["reducao_ultima"] = 1
+        if 3 <= lido.get("versao_config", 1) < 5 and "midia_volume" in lido:
+            self["midia_volume"] = (self["midia_volume"] + 1) // 2      # da 1.6 à 1.11 o original era 100
         self["ptt_teclas"] = juntar_lados(self["ptt_teclas"])
         self["versao_config"] = PADRAO["versao_config"]
         self["servidores"] = [{**SERVIDOR_PADRAO, **s} for s in self["servidores"]]

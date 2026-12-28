@@ -84,6 +84,7 @@ typedef struct {
     float fila[FILA][2], porta;
     unsigned entrou, saiu;
     int tocando;
+    float forca_pc;                          /* o pico do som do computador, para o limitador */
     int cauda, segura, silencio;                     /* em blocos */
     Mudador m;
     float junta[BLOCO];
@@ -170,6 +171,17 @@ static void converter(Modificador *o, float lados[2][BLOCO], int quantas, int16_
     }
 }
 
+/* Aumenta um quadro sem estourar: o pico sobe na hora e desce em uns 200 ms, e o ganho cede só o que passar. */
+static void subir(float *forca, const float *q, float v, float *sai) {
+    float e = fabsf(q[0] * v), d = fabsf(q[1] * v);
+    if (d > e) e = d;
+    if (!(e < 1000)) e = 1000;
+    *forca = e > *forca ? e : *forca * .9999f;
+    float g = *forca > .85f ? .85f / *forca : 1;
+    float a = q[0] * v * g, b = q[1] * v * g;
+    sai[0] = a; sai[1] = b;
+}
+
 /* Soma o som do computador à voz. Ele chega no passo dele, então a fila tem uma pequena folga,
    e o que passar de 120 ms é jogado fora para o atraso não crescer. */
 static void juntar_pc(Modificador *o, float lados[2][BLOCO]) {
@@ -180,9 +192,10 @@ static void juntar_pc(Modificador *o, float lados[2][BLOCO]) {
     if (!o->tocando && tem >= FOLGA) o->tocando = 1;
     for (int i = 0; o->tocando && i < BLOCO; i++) {
         if (o->saiu == o->entrou) { o->tocando = 0; break; }
-        float *q = o->fila[o->saiu++ & (FILA - 1)];
-        if (o->canais == 2) { lados[0][i] += q[0] * v; lados[1][i] += q[1] * v; }
-        else lados[0][i] += (q[0] + q[1]) * .5f * v;
+        float q[2];
+        subir(&o->forca_pc, o->fila[o->saiu++ & (FILA - 1)], v, q);
+        if (o->canais == 2) { lados[0][i] += q[0]; lados[1][i] += q[1]; }
+        else lados[0][i] += (q[0] + q[1]) * .5f;
     }
     LeaveCriticalSection(&o->trava);
     for (int c = 0; c < o->canais; c++) for (int i = 0; i < BLOCO; i++) {
@@ -403,6 +416,10 @@ SAIDA void mv_por_voz(Modificador *o, int liga, int nivel, int ganho) {
 SAIDA void mv_pc(Modificador *o, int liga, int volume) {
     InterlockedExchange(&o->volume_pc, volume);
     InterlockedExchange(&o->com_pc, liga);
+}
+/* O mesmo volume com limitador, para quando o som do computador sai pela mídia. */
+SAIDA void mv_subir(float *som, int quadros, int volume, float *forca) {
+    for (int i = 0; i < quadros; i++) subir(forca, som + 2 * i, volume / 1000.0f, som + 2 * i);
 }
 /* Quadros em float, dois canais, 48000 por segundo. Pode ser chamada de outra linha de execução. */
 SAIDA void mv_por_pc(Modificador *o, const float *som, int quadros) {

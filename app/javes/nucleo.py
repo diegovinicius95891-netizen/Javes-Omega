@@ -94,8 +94,10 @@ def para_volume(percentual):
 
 
 def ganho_da_sala(percentual):
-    """O volume de uma transmissão. Cem é o som original do arquivo: acima dele a música estoura."""
-    return para_volume(min(100, percentual) / 2)
+    """O volume de uma transmissão, em milésimos. 50 é o som original, e 100 é oito vezes ele."""
+    if percentual <= 50:
+        return para_volume(percentual)
+    return round(1000 * 8 ** ((min(100, percentual) - 50) / 50))
 
 
 def para_percentual(volume):

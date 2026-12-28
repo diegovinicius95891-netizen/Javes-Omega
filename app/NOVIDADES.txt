@@ -1,3 +1,17 @@
+JAVES_ÔMEGA 1.12.0
+
+TÓPICOS POR INTEIRO
+O leitor de telas cortava o tópico grande na lista de canais. Agora o programa fala o resto logo em seguida, quando você para no canal. O F3 continua mostrando o tópico inteiro em uma janela.
+
+VOLUME NA SALA QUE AUMENTA DE VERDADE
+O volume na sala agora começa em 50 por cento, que é o som original, e vai até 100, que é oito vezes mais forte. Vale pelo microfone e pela mídia.
+No áudio do computador, um limitador segura os picos para o som não estourar. Em arquivo não há limitador, então um arquivo que já é alto pode distorcer acima de 50.
+O volume que você tinha foi convertido: o 100 de antes é o 50 de agora.
+
+RETIRAR O LEITOR DE TELAS DA TRANSMISSÃO
+Ao transmitir todos os programas, a lista da transmissão tem essa opção nova. Seta esquerda ou direita liga e desliga, sem parar a transmissão, e o programa lembra a escolha.
+Reconhece NVDA, JAWS, Narrador, ZoomText, SuperNova e Virtual Vision. Os sons do próprio Windows também saem.
+
 JAVES_ÔMEGA 1.11.0
 
 QUALIDADE DO MICROFONE

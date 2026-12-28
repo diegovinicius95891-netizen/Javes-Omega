@@ -33,7 +33,7 @@ def _carregar():
                 ("pred_musica", I, [I]), ("pred", None, [P, I]), ("reducao", None, [P, ctypes.c_wchar_p]),
                 ("estado_reducao", I, [P]), ("gravar", P, [ctypes.c_wchar_p, I]), ("gravadas", I, [P]),
                 ("copiar", None, [P, P, I]), ("tratar", I, [ctypes.c_wchar_p, I, P, P, I]),
-                ("falando", I, [P]), ("recusas", I, [P]), ("erro", I, [P]), ("pular", None, [P, I]), ("fechar", None, [P])):
+                ("subir", None, [P, I, I, P]), ("falando", I, [P]), ("recusas", I, [P]), ("erro", I, [P]), ("pular", None, [P, I]), ("fechar", None, [P])):
             f = getattr(d, "mv_" + nome)
             f.restype, f.argtypes = volta, pede
         _dll = d
@@ -98,6 +98,18 @@ class Gravacao:
         m, self._m = self._m, None
         if m:
             self._d.mv_fechar(m)
+
+
+class Volume:
+    """O volume do som do computador quando ele sai pela mídia, com o limitador que não deixa estourar."""
+
+    def __init__(self):
+        self._d, self._forca, self.valor = _carregar(), ctypes.c_float(), 1000       # em milésimos
+
+    def passar(self, dados):
+        som = ctypes.create_string_buffer(dados, len(dados))
+        self._d.mv_subir(som, len(dados) // 8, self.valor, ctypes.byref(self._forca))
+        return som.raw
 
 
 class Modificador:
